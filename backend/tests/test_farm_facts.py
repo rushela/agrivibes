@@ -34,8 +34,7 @@ def test_facts_the_farmer_stated_are_saved_exactly_and_announced(client, vector_
     body = chat(client, STATED, user_id="farmer-101")
 
     assert saved(agent) == {"field_id": MINNERIYA, "variety": "Bg 300", "sowing_date": "10 October"}
-    assert body["answer"].startswith("Saved: variety Bg 300. Saved: sowing date 10 October.")
-    assert f"Saved: field {MINNERIYA}." in body["answer"]
+    assert body["answer"].startswith(f"Saved: field {MINNERIYA}. Saved: variety Bg 300. Saved: sowing date 10 October.")
     assert body["answer"].endswith("Noted.")
 
 
@@ -81,8 +80,11 @@ def test_a_new_field_replaces_the_old_one_and_the_note_says_so(client, vector_st
 
     body = chat(client, "I sold the Minneriya field. I now rent one in Kala Wewa.", user_id="farmer-101")
 
-    assert saved(agent) == {"field_id": KALA_WEWA, "variety": "Bg 300"}
-    assert body["answer"] == f"Updated: field {MINNERIYA} → {KALA_WEWA}.\n\nUnderstood."
+    assert saved(agent) == {"field_id": KALA_WEWA}  # the variety belonged to the old field
+    assert body["answer"] == (
+        f"Updated: field {MINNERIYA} → {KALA_WEWA}. Cleared: variety Bg 300 (they belonged to the old field)."
+        "\n\nUnderstood."
+    )
 
 
 def test_an_unchanged_fact_makes_no_note(client, vector_store):
@@ -186,3 +188,93 @@ def test_the_update_note_comes_first_on_the_advisory_path(client, vector_store):
     assert body["tools_called"][-1] == "ask_advisory_agent"
     assert body["answer"].startswith(f"Updated: field {MINNERIYA} → {KALA_WEWA}.")
     assert body["answer"].endswith("Wait. Heavy rain is expected.")
+
+
+# One turn, several facts; and what a new field does to the old field's variety and date
+
+
+def test_two_calls_in_one_turn_are_all_in_the_note(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store,
+        orchestrator=[
+            calls(("save_farm_facts", {"field_id": MINNERIYA})),
+            calls(("save_farm_facts", {"variety": "Bg 300", "sowing_date": "10 October"})),
+            AIMessage(content="Noted."),
+        ],
+    )
+
+    body = chat(client, STATED, user_id="farmer-101")
+
+    assert body["answer"] == (
+        f"Saved: field {MINNERIYA}. Saved: variety Bg 300. Saved: sowing date 10 October.\n\nNoted."
+    )
+    assert saved(agent) == {"field_id": MINNERIYA, "variety": "Bg 300", "sowing_date": "10 October"}
+
+
+def test_one_call_with_all_three_gives_the_same_note(client, vector_store):
+    use_orchestrator(
+        vector_store,
+        orchestrator=[
+            calls(("save_farm_facts", {"field_id": MINNERIYA, "variety": "Bg 300", "sowing_date": "10 October"})),
+            AIMessage(content="Noted."),
+        ],
+    )
+
+    body = chat(client, STATED, user_id="farmer-101")
+
+    assert body["answer"] == (
+        f"Saved: field {MINNERIYA}. Saved: variety Bg 300. Saved: sowing date 10 October.\n\nNoted."
+    )
+
+
+def test_a_new_field_clears_the_old_fields_variety_and_date(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store,
+        orchestrator=[calls(("save_farm_facts", {"field_id": KALA_WEWA})), AIMessage(content="Understood.")],
+    )
+    asyncio.run(agent.store.aput(
+        ("farmers", "farmer-101"), "farm",
+        {"field_id": MINNERIYA, "variety": "Bg 300", "sowing_date": "10 October"},
+    ))
+
+    body = chat(client, "I sold the Minneriya field. I now rent one in Kala Wewa.", user_id="farmer-101")
+
+    assert saved(agent) == {"field_id": KALA_WEWA}
+    assert body["answer"] == (
+        f"Updated: field {MINNERIYA} → {KALA_WEWA}. "
+        "Cleared: variety Bg 300, sowing date 10 October (they belonged to the old field).\n\nUnderstood."
+    )
+
+
+def test_a_new_field_with_a_new_date_keeps_the_date_and_clears_only_the_variety(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store,
+        orchestrator=[
+            calls(("save_farm_facts", {"field_id": KALA_WEWA, "sowing_date": "3 November"})),
+            AIMessage(content="Understood."),
+        ],
+    )
+    asyncio.run(agent.store.aput(
+        ("farmers", "farmer-101"), "farm",
+        {"field_id": MINNERIYA, "variety": "Bg 300", "sowing_date": "10 October"},
+    ))
+
+    body = chat(client, "I now rent one in Kala Wewa, sown on 3 November.", user_id="farmer-101")
+
+    assert saved(agent) == {"field_id": KALA_WEWA, "sowing_date": "3 November"}
+    assert "Updated: sowing date 10 October → 3 November." in body["answer"]
+    assert "Cleared: variety Bg 300 (they belonged to the old field)." in body["answer"]
+    assert "Cleared: variety Bg 300, sowing" not in body["answer"]
+
+
+def test_a_first_save_clears_nothing(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store,
+        orchestrator=[calls(("save_farm_facts", {"field_id": MINNERIYA})), AIMessage(content="Noted.")],
+    )
+    asyncio.run(agent.store.aput(("farmers", "farmer-101"), "farm", {"variety": "Bg 300"}))
+
+    body = chat(client, "My field is Minneriya.", user_id="farmer-101")
+
+    assert saved(agent) == {"variety": "Bg 300", "field_id": MINNERIYA}
+    assert "Cleared" not in body["answer"]

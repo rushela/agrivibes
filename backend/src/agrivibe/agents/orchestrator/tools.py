@@ -176,12 +176,21 @@ def make_save_farm_facts(list_fields: BaseTool) -> BaseTool:
         record = dict(saved.value) if saved else {}
         changes = [
             {"fact": "field" if key == "field_id" else key, "old": record.get(key), "new": value}
-            for key, value in accepted.items()
-            if record.get(key) != value
+            for key in ("field_id", "variety", "sowing_date")  # the note always reads in this order
+            if key in accepted and record.get(key) != (value := accepted[key])
         ]
+        new_record = record | accepted
+        # A different field than the saved one: the saved variety and date belonged to the old field.
+        if record.get("field_id") not in (None, accepted.get("field_id", record.get("field_id"))):
+            for key in ("variety", "sowing_date"):
+                if key not in accepted and key in record:
+                    changes.append({"fact": key, "old": record[key], "new": None})
+                    del new_record[key]
         if changes and runtime.store is not None:
-            await runtime.store.aput(("farmers", runtime.context.user_id), "farm", record | accepted)
-        text = "Saved to memory: " + (", ".join(f"{c['fact']} {c['new']}" for c in changes) or "nothing new") + "."
+            await runtime.store.aput(("farmers", runtime.context.user_id), "farm", new_record)
+        text = "Saved to memory: " + (
+            ", ".join(f"{c['fact']} {c['new'] if c['new'] is not None else 'cleared'}" for c in changes) or "nothing new"
+        ) + "."
         if changes:
             text += " The farmer is told about this automatically: do not repeat it."
         if rejected:

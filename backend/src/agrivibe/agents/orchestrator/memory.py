@@ -52,12 +52,24 @@ def merge_findings(current: dict[str, Finding], update: dict[str, Finding]) -> d
     return current | update
 
 
+def merge_memory_update(current: list[dict] | None, update: list[dict] | None) -> list[dict] | None:
+    """Collects what save_farm_facts changed during one turn.
+
+    The tool may run more than once in a turn, so its changes are appended instead of the last call
+    replacing the first. None clears them: the service sends one with every new message.
+    """
+    if update is None:
+        return None
+    return (current or []) + update
+
+
 class AgriVibeState(AgentState):
     """The orchestrator's state: its messages, plus the shared workflow state."""
 
     requirements: NotRequired[Requirements]
     findings: Annotated[dict[str, Finding], merge_findings]
-    memory_update: NotRequired[list[dict] | None]  # what save_farm_facts changed this turn; reset every turn
+    # What save_farm_facts changed this turn (a change per fact); reset every turn.
+    memory_update: NotRequired[Annotated[list[dict] | None, merge_memory_update]]
 
 
 def format_memory_update_note(changes: list[dict] | None) -> str:
@@ -65,18 +77,24 @@ def format_memory_update_note(changes: list[dict] | None) -> str:
 
     Args:
         changes: The `memory_update` list: {"fact": "field" | "variety" | "sowing_date", "old": ..., "new": ...}.
+            A change whose `new` is None cleared a fact.
 
     Returns:
-        For example "Saved: variety Bg 300. Updated: field SL-PADDY-MINNERIYA → SL-PADDY-KALA-WEWA." Empty
-        when nothing changed.
+        For example "Saved: variety Bg 300. Updated: field SL-PADDY-MINNERIYA → SL-PADDY-KALA-WEWA. Cleared:
+        variety Bg 300 (they belonged to the old field)." Empty when nothing changed.
     """
     parts = []
+    cleared = []
     for change in changes or []:
         fact = change["fact"].replace("_", " ")
-        if change["old"] is None:
+        if change["new"] is None:
+            cleared.append(f"{fact} {change['old']}")
+        elif change["old"] is None:
             parts.append(f"Saved: {fact} {change['new']}.")
         else:
             parts.append(f"Updated: {fact} {change['old']} → {change['new']}.")
+    if cleared:
+        parts.append(f"Cleared: {', '.join(cleared)} (they belonged to the old field).")
     return " ".join(parts)
 
 
