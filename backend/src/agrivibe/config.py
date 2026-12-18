@@ -39,8 +39,14 @@ class Settings(BaseSettings):
 
     # Long-term memory. With no DATABASE_URL the app uses an in-memory store (tests, quick local runs).
     database_url: str | None = None
-    # Guards DELETE /memory/{user_id}. Unset = no guard.
+    # Guards admin-level DELETE /memory/{user_id}. Unset = no admin key override.
     admin_api_key: SecretStr | None = None
+
+    # Amazon Cognito JWT verification. All three are required for authenticated API requests.
+    cognito_region: str | None = None
+    cognito_user_pool_id: str | None = None
+    cognito_app_client_id: str | None = None
+    cognito_jwks_cache_seconds: int = 3600
 
     cors_origins: list[str] = ["http://localhost:3000"]
 

@@ -13,9 +13,13 @@ backend first (see README.md), then, in this repo:
 """
 
 import logging
+import os
 
 import gradio as gr
+import uvicorn
+from fastapi import FastAPI
 
+import auth
 import settings
 from contracts import page
 from handlers import chat as chat_handlers
@@ -68,14 +72,17 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
             )
         with gr.Column(scale=0, min_width=0, elem_classes="app-sidebar-footer"):
             delete = gr.Button("Delete conversation", variant="stop", size="sm")
-            gr.Markdown(page.farmer(settings.FARMER_NAME, settings.FARMER_ID), elem_classes="app-farmer")
+            farmer_profile = gr.Markdown(
+                page.farmer(settings.FARMER_NAME, settings.FARMER_ID),
+                elem_classes="app-farmer",
+            )
 
     with gr.Column(scale=1, elem_classes="app-main"):  # the chat column, centred at a readable width
         top = gr.Markdown(page.header(None, None, None), elem_classes="app-header")
         alert = gr.Markdown(visible=False, elem_classes="app-alert")
         chat = gr.Chatbot(
             show_label=False,
-            placeholder=page.greeting(settings.FARMER_NAME),
+            placeholder=page.greeting("there" if settings.cognito_configured() else settings.FARMER_NAME),
             examples=[{"text": suggestion} for suggestion in settings.SUGGESTIONS],
             buttons=["copy"],
             feedback_options=("Like", "Dislike"),  # 👍/👎 → Langfuse user_feedback score (Lesson 3)
@@ -106,7 +113,9 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
     quiet = {"show_progress": "hidden"}
 
     # Opening the page settles the URL in place (a deleted thread drops out), adding no history.
-    demo.load(conversations.on_load, outputs=[alert, *conversation], **quiet).then(None, thread_id, js=write_url("replaceState"))
+    demo.load(
+        conversations.on_load, outputs=[alert, *conversation, farmer_profile, box], **quiet
+    ).then(None, thread_id, js=write_url("replaceState"))
     # Every later change of conversation is a new history entry, so Back returns to it.
     thread_id.change(None, thread_id, js=write_url("pushState"))
     box.submit(chat_handlers.ask, [box, turns], [box, chat, question], queue=False).success(**answer_event)
@@ -123,5 +132,13 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
     )
 
 
+web_app = FastAPI(title="AgriVibe")
+auth.register_auth_routes(web_app, auth.sessions)
+gr.mount_gradio_app(web_app, demo, path="/", **LAUNCH, js=RELOAD_ON_BACK)
+
 if __name__ == "__main__":
-    demo.launch(**LAUNCH, js=RELOAD_ON_BACK)  # reload mode (`uv run gradio app.py`) runs this too, so the theme applies in both
+    uvicorn.run(
+        web_app,
+        host=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"),
+        port=int(os.getenv("GRADIO_SERVER_PORT", "7860")),
+    )

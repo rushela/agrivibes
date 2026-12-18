@@ -14,7 +14,7 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 COPY --from=build /app/.venv /app/.venv
 WORKDIR /app
-COPY app.py settings.py ./
+COPY app.py auth.py settings.py ./
 COPY api ./api
 COPY contracts ./contracts
 COPY handlers ./handlers

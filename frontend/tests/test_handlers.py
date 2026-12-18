@@ -22,25 +22,25 @@ class FakeClient:
     def is_up(self):
         return self.error is None
 
-    def chat(self, message, thread_id=None):
+    def chat(self, message, thread_id=None, *, bearer_token=None):
         self.calls.append(("chat", message, thread_id))
         if self.error:
             raise self.error
         return self.reply
 
-    def list_threads(self):
+    def list_threads(self, *, bearer_token=None):
         return self.threads
 
-    def get_thread(self, thread_id):
+    def get_thread(self, thread_id, *, bearer_token=None):
         self.calls.append(("get_thread", thread_id))
         if self.thread is None:
             raise ConversationNotFound("That conversation no longer exists. Start a new one.")
         return self.thread
 
-    def delete_thread(self, thread_id):
+    def delete_thread(self, thread_id, *, bearer_token=None):
         self.calls.append(("delete_thread", thread_id))
 
-    def feedback(self, trace_id, positive):
+    def feedback(self, trace_id, positive, *, bearer_token=None):
         self.calls.append(("feedback", trace_id, positive))
 
 
@@ -153,7 +153,7 @@ def test_opening_a_conversation_restores_it(fake):
 def test_the_url_reopens_its_conversation(fake):
     fake(thread=THREAD, threads=[SUMMARY])
 
-    alert, _, thread_id, turns, header, threads = conversations.on_load(opening("thread-1"))
+    alert, _, thread_id, turns, header, threads, *_ = conversations.on_load(opening("thread-1"))
 
     assert alert.visible is False and thread_id == "thread-1" and len(turns) == 2
     assert "Backend online" in header and threads.value == "thread-1"
@@ -178,7 +178,7 @@ def test_a_plain_url_opens_a_new_conversation(fake):
 def test_an_offline_backend_shows_the_alert_and_keeps_the_url_conversation(fake):
     fake(error=BackendUnavailable("down"))
 
-    alert, _, thread_id, _, header, _ = conversations.on_load(opening("thread-1"))
+    alert, _, thread_id, _, header, _, *_ = conversations.on_load(opening("thread-1"))
 
     assert alert.visible is True and "Backend offline" in header
     assert thread_id == "thread-1"  # the URL keeps it, so a reload reopens it once the backend is back

@@ -9,8 +9,9 @@ from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.weather import build_weather_agent
+from agrivibe.core.auth import AuthenticatedUser
 from agrivibe.core.guardrails import advisory_guardrails, orchestrator_guardrails, specialist_guardrails
-from agrivibe.dependencies import get_chat_service
+from agrivibe.dependencies import get_chat_service, get_current_user
 from agrivibe.main import app
 from agrivibe.service.chatting import ChatService
 from tests.conftest import upload
@@ -41,6 +42,7 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
     fieldsat = asyncio.run(load_fake_fieldsat())
     specialist_guards = specialist_guardrails(settings) if settings else []
     store = InMemoryStore()
+    checkpointer = InMemorySaver()
     agent = build_orchestrator(
         models["orchestrator"],
         fieldsat,
@@ -48,17 +50,25 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
         build_farm_context_agent(models["farm_context"], fieldsat, specialist_guards),
         build_fieldoracle_agent(models["knowledge"], vector_store),
         build_advisory_agent(models["advisory"], advisory_guardrails(settings) if settings else []),
-        checkpointer=InMemorySaver(),
+        checkpointer=checkpointer,
         store=store,
         guardrails=orchestrator_guardrails(settings, moderate) if settings else [],
     )
-    service = ChatService(agent, store=store)
+    service = ChatService(agent, store=store, checkpointer=checkpointer)
     app.dependency_overrides[get_chat_service] = lambda: service
     return agent, models
 
 
 def chat(client, message, user_id="farmer-001", thread_id=None):
-    return client.post("/chat", json={"message": message, "user_id": user_id, "thread_id": thread_id}).json()
+    previous = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub=user_id)
+    try:
+        return client.post("/chat", json={"message": message, "thread_id": thread_id}).json()
+    finally:
+        if previous is None:
+            app.dependency_overrides.pop(get_current_user, None)
+        else:
+            app.dependency_overrides[get_current_user] = previous
 
 
 FIELD_STATE = {

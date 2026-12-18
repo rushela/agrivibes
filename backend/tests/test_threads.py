@@ -8,8 +8,9 @@ import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.base import empty_checkpoint
 
+from agrivibe.core.auth import AuthenticatedUser
 from agrivibe.db.postgres import postgres_persistence
-from agrivibe.dependencies import get_memory_store, get_settings
+from agrivibe.dependencies import get_current_user, get_memory_store, get_settings
 from agrivibe.main import app
 from agrivibe.service.threads import delete_thread, record_thread
 from tests.test_chat import calls, chat, use_orchestrator
@@ -47,6 +48,7 @@ def test_delete_removes_the_farmers_facts_index_and_threads_only(client, vector_
     agent, threads = two_farmers(client, vector_store, [AIMessage(content="Hello.")] * 3)
     app.dependency_overrides[get_memory_store] = lambda: agent.store
     app.dependency_overrides[get_settings] = lambda: get_settings().model_copy(update={"admin_api_key": None})
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub="farmer-101")
     app.state.checkpointer = agent.checkpointer
     try:
         response = client.delete("/memory/farmer-101")
@@ -103,22 +105,24 @@ def test_a_checkpoint_survives_a_restart():
     assert found.checkpoint["id"] == checkpoint["id"]
 
 
-def mount_persistence(agent):
-    """Wires the test orchestrator's store and checkpointer into FastAPI for /threads routes."""
+def mount_persistence(agent, user_id="farmer-101"):
+    """Wires the test orchestrator's store, checkpointer and authenticated farmer into FastAPI."""
     app.dependency_overrides[get_memory_store] = lambda: agent.store
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub=user_id)
     app.state.checkpointer = agent.checkpointer
 
 
 def unmount_persistence():
+    app.dependency_overrides.pop(get_current_user, None)
     if hasattr(app.state, "checkpointer"):
         del app.state.checkpointer
 
 
 def test_list_threads_returns_empty_for_new_farmer(client, vector_store):
     agent, _ = use_orchestrator(vector_store)
-    mount_persistence(agent)
+    mount_persistence(agent, user_id="farmer-empty")
     try:
-        response = client.get("/threads/farmer-empty")
+        response = client.get("/threads")
     finally:
         unmount_persistence()
 
@@ -139,10 +143,11 @@ def test_list_threads_isolates_farmers_and_sorts_newest_first(client, vector_sto
         {"thread_id": threads["farmer-101", "b"], "title": "Newer chat",
          "created_at": "2026-10-02T10:00:00+00:00", "updated_at": "2026-10-02T10:00:00+00:00", "turns": 2},
     ))
-    mount_persistence(agent)
+    mount_persistence(agent, user_id="farmer-101")
     try:
-        r101 = client.get("/threads/farmer-101")
-        r102 = client.get("/threads/farmer-102")
+        r101 = client.get("/threads")
+        app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub="farmer-102")
+        r102 = client.get("/threads")
     finally:
         unmount_persistence()
 
@@ -155,9 +160,9 @@ def test_list_threads_isolates_farmers_and_sorts_newest_first(client, vector_sto
 def test_list_threads_handles_legacy_empty_metadata(client, vector_store):
     agent, _ = use_orchestrator(vector_store)
     asyncio.run(agent.store.aput(("threads", "farmer-101"), "legacy-12345678", {}))
-    mount_persistence(agent)
+    mount_persistence(agent, user_id="farmer-101")
     try:
-        response = client.get("/threads/farmer-101")
+        response = client.get("/threads")
     finally:
         unmount_persistence()
 
@@ -193,11 +198,13 @@ def test_get_thread_restores_history_and_enforces_ownership(client, vector_store
     )
     first = chat(client, "Question one", user_id="farmer-101")
     chat(client, "Question two", user_id="farmer-101", thread_id=first["thread_id"])
-    mount_persistence(agent)
+    mount_persistence(agent, user_id="farmer-101")
     try:
-        ok = client.get(f"/threads/farmer-101/{first['thread_id']}")
-        wrong_user = client.get(f"/threads/farmer-102/{first['thread_id']}")
-        missing = client.get("/threads/farmer-101/no-such-thread")
+        ok = client.get(f"/threads/{first['thread_id']}")
+        missing = client.get("/threads/no-such-thread")
+        app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub="farmer-102")
+        wrong_user = client.get(f"/threads/{first['thread_id']}")
+        forged_user_path = client.get(f"/threads/farmer-101/{first['thread_id']}")
     finally:
         unmount_persistence()
 
@@ -210,6 +217,7 @@ def test_get_thread_restores_history_and_enforces_ownership(client, vector_store
         ("Question two", "Second reply."),
     ]
     assert wrong_user.status_code == 404
+    assert forged_user_path.status_code == 403
     assert missing.status_code == 404
 
 
@@ -218,18 +226,21 @@ def test_delete_single_thread_preserves_other_threads_and_farmer_facts(client, v
     target = threads["farmer-101", "a"]
     kept = threads["farmer-101", "b"]
     other = threads["farmer-102", "a"]
-    mount_persistence(agent)
+    mount_persistence(agent, user_id="farmer-101")
     try:
-        first_delete = client.delete(f"/threads/farmer-101/{target}")
-        repeat_delete = client.delete(f"/threads/farmer-101/{target}")
-        cross_user = client.delete(f"/threads/farmer-102/{kept}")
-        missing = client.delete("/threads/farmer-101/does-not-exist")
+        first_delete = client.delete(f"/threads/{target}")
+        repeat_delete = client.delete(f"/threads/{target}")
+        missing = client.delete("/threads/does-not-exist")
+        app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub="farmer-102")
+        cross_user = client.delete(f"/threads/{kept}")
+        cross_user_path = client.delete(f"/threads/farmer-101/{kept}")
     finally:
         unmount_persistence()
 
     assert first_delete.status_code == 204
     assert repeat_delete.status_code == 404
     assert cross_user.status_code == 404
+    assert cross_user_path.status_code == 403
     assert missing.status_code == 404
     # Target thread's index and checkpoint are gone.
     assert target not in thread_ids(agent, "farmer-101")

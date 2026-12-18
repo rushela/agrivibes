@@ -26,9 +26,20 @@ def greeting(name: str) -> str:
     )
 
 
-def farmer(name: str, farmer_id: str) -> str:
+def farmer(name: str, farmer_id: str, *, authenticated: bool = False) -> str:
     """Who the app is acting for, in the sidebar."""
+    if authenticated:
+        return f"**{escape_markdown(name)}**\n\n[Sign out](/auth/logout)"
     return f"**{escape_markdown(name)}**  \n`{farmer_id}`"
+
+
+def login_prompt() -> str:
+    """Shown to unauthenticated visitors when Cognito authentication is enabled."""
+    return (
+        "### Sign in to AgriVibe\n"
+        "Sign in with your farmer account to access your private conversations and saved farm details.\n\n"
+        "[Sign in or create an account →](/auth/login)"
+    )
 
 
 def offline_alert(api: str) -> str:
@@ -41,5 +52,5 @@ def thread_choices(threads: list[ThreadSummary]) -> list[tuple[str, str]]:
 
 
 def escape_markdown(text: str) -> str:
-    """Text shown inside our own Markdown, with the characters that would format it escaped."""
-    return re.sub(r"([\\`*_\[\]#<>])", r"\\\1", text)
+    """Text shown inside our own Markdown, with characters that format or auto-link (like @) escaped."""
+    return re.sub(r"([\\`*_\[\]#<>])", r"\\\1", text).replace("@", "&#64;")

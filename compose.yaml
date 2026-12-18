@@ -28,9 +28,12 @@ services:
     env_file: .env
     environment:
       FIELDSAT_URL: http://fieldsat:8001/mcp
+      DATABASE_URL: postgresql://${POSTGRES_USER:-agrivibe}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-agrivibe}
       LANGFUSE_ENVIRONMENT: ${LANGFUSE_ENVIRONMENT:-production}
     depends_on:
       fieldsat:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     restart: unless-stopped
 
@@ -40,6 +43,13 @@ services:
       AGRIVIBE_API: http://backend:8000
       AGRIVIBE_BACKEND_MODE: lesson2
       AGRIVIBE_TIMEOUT: "180"
+      COGNITO_DOMAIN: ${COGNITO_DOMAIN:-}
+      COGNITO_APP_CLIENT_ID: ${COGNITO_APP_CLIENT_ID:-}
+      COGNITO_APP_CLIENT_SECRET: ${COGNITO_APP_CLIENT_SECRET:-}
+      COGNITO_REDIRECT_URI: ${COGNITO_REDIRECT_URI:-}
+      COGNITO_LOGOUT_URI: ${COGNITO_LOGOUT_URI:-}
+      COGNITO_SCOPES: ${COGNITO_SCOPES:-openid email profile}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-}
     depends_on:
       backend:
         condition: service_healthy

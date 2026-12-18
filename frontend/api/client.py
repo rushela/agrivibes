@@ -25,6 +25,10 @@ class ConversationNotFound(BackendUnavailable):
     """The conversation no longer exists, for example because it was deleted in another tab."""
 
 
+class AuthenticationRequired(BackendUnavailable):
+    """The backend rejected the request with 401; the farmer needs to sign in again."""
+
+
 class AgriVibeClient:
     """Calls the AgriVibe backend over HTTP."""
 
@@ -49,41 +53,55 @@ class AgriVibeClient:
         except (httpx.HTTPError, ValueError):
             return False
 
-    def chat(self, message: str, thread_id: str | None = None) -> ChatReply:
+    def chat(self, message: str, thread_id: str | None = None, *, bearer_token: str | None = None) -> ChatReply:
         """Sends one message to the orchestrator. None starts a new conversation."""
-        body = {"message": message, "thread_id": thread_id}
-        if self.lesson2_user_id is not None:
+        body: dict[str, Any] = {"message": message, "thread_id": thread_id}
+        if bearer_token is None and self.lesson2_user_id is not None:
             body["user_id"] = self.lesson2_user_id
-        return read(ChatReply, self._call("POST", "/chat", json=body))
+        return read(ChatReply, self._call("POST", "/chat", bearer_token=bearer_token, json=body))
 
-    def feedback(self, trace_id: str, positive: bool) -> None:
+    def feedback(self, trace_id: str, positive: bool, *, bearer_token: str | None = None) -> None:
         """Sends the farmer's 👍/👎 on one reply. The backend stores it as a Langfuse score (Lesson 3)."""
-        self._call("POST", "/feedback", json={"trace_id": trace_id, "positive": positive})
+        self._call("POST", "/feedback", bearer_token=bearer_token, json={"trace_id": trace_id, "positive": positive})
 
-    def _threads_path(self, thread_id: str | None = None) -> str:
-        """The threads route for the active backend mode (client-supplied user_id in Lesson 2)."""
-        base = f"/threads/{self.lesson2_user_id}" if self.lesson2_user_id is not None else "/threads"
+    def _threads_path(self, thread_id: str | None = None, *, bearer_token: str | None = None) -> str:
+        """The threads route for the active mode (identity from Bearer token when authenticated)."""
+        if bearer_token is not None or self.lesson2_user_id is None:
+            base = "/threads"
+        else:
+            base = f"/threads/{self.lesson2_user_id}"
         return f"{base}/{thread_id}" if thread_id is not None else base
 
-    def list_threads(self) -> list[ThreadSummary]:
+    def list_threads(self, *, bearer_token: str | None = None) -> list[ThreadSummary]:
         """The farmer's conversations, the most recently used first."""
-        return read(list[ThreadSummary], self._call("GET", self._threads_path()))
+        return read(
+            list[ThreadSummary],
+            self._call("GET", self._threads_path(bearer_token=bearer_token), bearer_token=bearer_token),
+        )
 
-    def get_thread(self, thread_id: str) -> Thread:
+    def get_thread(self, thread_id: str, *, bearer_token: str | None = None) -> Thread:
         """One conversation with every turn and its evidence."""
-        return read(Thread, self._call("GET", self._threads_path(thread_id)))
+        return read(
+            Thread,
+            self._call("GET", self._threads_path(thread_id, bearer_token=bearer_token), bearer_token=bearer_token),
+        )
 
-    def delete_thread(self, thread_id: str) -> None:
+    def delete_thread(self, thread_id: str, *, bearer_token: str | None = None) -> None:
         """Deletes one conversation without touching the farmer's saved facts."""
-        self._call("DELETE", self._threads_path(thread_id))
+        self._call("DELETE", self._threads_path(thread_id, bearer_token=bearer_token), bearer_token=bearer_token)
 
-    def _call(self, method: str, path: str, **kwargs) -> Any:
+    def _call(self, method: str, path: str, *, bearer_token: str | None = None, **kwargs) -> Any:
         """Makes one request and returns its JSON body, or None for an empty one.
 
         Raises:
+            AuthenticationRequired: The backend answered 401.
             ConversationNotFound: The backend answered 404.
             BackendUnavailable: The backend was down, too slow, failed or sent something unreadable.
         """
+        if bearer_token is not None:
+            headers = dict(kwargs.pop("headers", None) or {})
+            headers["Authorization"] = f"Bearer {bearer_token}"
+            kwargs["headers"] = headers
         try:
             response = self.http.request(method, path, **kwargs)
             response.raise_for_status()
@@ -94,6 +112,8 @@ class AgriVibeClient:
             raise BackendUnavailable("AgriVibe's advisory service is not reachable right now.") from error
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
+            if status == 401:
+                raise AuthenticationRequired("Your session has expired. Please sign in again.") from error
             if status == 404:
                 raise ConversationNotFound("That conversation no longer exists. Start a new one.") from error
             if status == 422:

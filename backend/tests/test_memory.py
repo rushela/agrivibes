@@ -4,7 +4,8 @@ import pytest
 from pydantic import SecretStr
 from langgraph.store.memory import InMemoryStore
 
-from agrivibe.dependencies import get_memory_store, get_settings
+from agrivibe.core.auth import AuthenticatedUser
+from agrivibe.dependencies import get_current_user, get_memory_store, get_settings
 from agrivibe.main import app
 from agrivibe.service.memory import delete_farmer_memory
 
@@ -25,6 +26,7 @@ def with_admin_key(key):
 
 def test_delete_removes_only_that_farmer(client, store):
     with_admin_key(None)
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(sub="farmer-101")
 
     response = client.delete("/memory/farmer-101")
 

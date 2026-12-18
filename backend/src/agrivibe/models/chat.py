@@ -9,10 +9,11 @@ class ChatRequest(BaseModel):
     """A message from the farmer to AgriVibe."""
 
     message: str = Field(min_length=1, max_length=2000)
-    user_id: str = Field(
+    user_id: str | None = Field(
+        default=None,
         min_length=1,
         max_length=100,
-        description="Who is asking. A real app takes this from the login; here the client sends it.",
+        description="Optional compatibility field. When sent, it must match the authenticated user's Cognito sub.",
         examples=["farmer-001"],
     )
     thread_id: str | None = Field(

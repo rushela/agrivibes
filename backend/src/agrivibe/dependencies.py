@@ -5,8 +5,9 @@ functions with fakes through app.dependency_overrides.
 """
 
 from functools import lru_cache
+from typing import Annotated
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from langchain_pinecone import PineconeVectorStore
 from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -25,6 +26,7 @@ from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT as ORCHESTRATOR_P
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.agents.weather.prompts import SYSTEM_PROMPT as WEATHER_PROMPT
 from agrivibe.config import Settings
+from agrivibe.core.auth import AuthenticatedUser, AuthError, CognitoVerifier
 from agrivibe.core.guardrails import (
     advisory_guardrails,
     openai_moderation,
@@ -156,7 +158,9 @@ def build_chat_service(
         ), *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
     )
     tags = [f"guardrails:{'on' if settings.guardrails else 'off'}"]
-    return ChatService(orchestrator, observability=get_observability(), tags=tags, store=store)
+    return ChatService(
+        orchestrator, observability=get_observability(), tags=tags, store=store, checkpointer=checkpointer
+    )
 
 
 def get_chat_service(request: Request) -> ChatService:
@@ -170,3 +174,53 @@ def get_memory_store(request: Request) -> BaseStore:
     if store is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Memory store is not available")
     return store
+
+
+@lru_cache
+def _cached_verifier(region: str, user_pool_id: str, app_client_id: str, cache_seconds: int) -> CognitoVerifier:
+    return CognitoVerifier(region, user_pool_id, app_client_id, jwks_cache_seconds=cache_seconds)
+
+
+def get_cognito_verifier(settings: Annotated[Settings, Depends(get_settings)]) -> CognitoVerifier:
+    """Returns the shared Cognito JWT verifier, failing closed when Cognito is not configured."""
+    if not settings.cognito_region or not settings.cognito_user_pool_id or not settings.cognito_app_client_id:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Authentication is not configured. Set COGNITO_REGION, COGNITO_USER_POOL_ID, and COGNITO_APP_CLIENT_ID.",
+        )
+    return _cached_verifier(
+        settings.cognito_region,
+        settings.cognito_user_pool_id,
+        settings.cognito_app_client_id,
+        settings.cognito_jwks_cache_seconds,
+    )
+
+
+def _extract_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid Authorization header.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token.strip()
+
+
+async def get_current_user(
+    authorization: Annotated[str | None, Header()] = None,
+    verifier: Annotated[CognitoVerifier, Depends(get_cognito_verifier)] = ...,  # type: ignore[assignment]
+) -> AuthenticatedUser:
+    """Verifies the Cognito Bearer token and returns the authenticated farmer's identity."""
+    token = _extract_bearer_token(authorization)
+    try:
+        return await verifier.verify_token(token)
+    except AuthError as error:
+        headers = {"WWW-Authenticate": "Bearer"} if error.status_code == status.HTTP_401_UNAUTHORIZED else None
+        raise HTTPException(error.status_code, error.detail, headers=headers) from error

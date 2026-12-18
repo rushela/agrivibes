@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext, format_memory_update_note
@@ -35,6 +36,7 @@ class ChatService:
         observability: Observability | None = None,
         tags: list[str] | None = None,
         store: BaseStore | None = None,
+        checkpointer: BaseCheckpointSaver | None = None,
     ):
         """Initializes the service.
 
@@ -44,12 +46,14 @@ class ChatService:
             observability: Langfuse, one trace per turn with a known id (Lesson 3). Takes precedence over `tracer`.
             tags: Tags for every trace, for example ["guardrails:on"].
             store: The long-term store, to index each farmer's threads under ("threads", user_id). None skips it.
+            checkpointer: The checkpointer, used to reject attempts to continue another farmer's thread.
         """
         self.orchestrator = orchestrator
         self.tracer = tracer
         self.observability = observability
         self.tags = tags or []
         self.store = store
+        self.checkpointer = checkpointer
 
     async def chat(self, message: str, user_id: str, thread_id: str | None = None) -> ChatResponse:
         """Sends one message to the orchestrator and returns its reply.
@@ -63,10 +67,17 @@ class ChatService:
             The reply, the tools the orchestrator called for it, and the saved requirements
             and findings.
         """
+        requested_thread_id = thread_id
         thread_id = thread_id or str(uuid4())
         trace_id, tracer = None, self.tracer
         if self.observability is not None:
             trace_id, tracer = self.observability.new_trace()
+        if requested_thread_id and self.store is not None and self.checkpointer is not None:
+            owned = await self.store.aget(("threads", user_id), requested_thread_id)
+            if owned is None:
+                existing = await self.checkpointer.aget_tuple({"configurable": {"thread_id": requested_thread_id}})
+                if existing is not None:
+                    raise PermissionError("Conversation does not belong to the authenticated user.")
         if self.store is not None:
             await record_thread(self.store, user_id, thread_id, message)
         events = start_recording()  # guardrails and tool errors append here during the run
