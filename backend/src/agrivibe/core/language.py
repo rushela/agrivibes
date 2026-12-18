@@ -81,7 +81,7 @@ def load_glossary(path: Path | None = None) -> list[dict[str, str]]:
     data = json.loads(target.read_text(encoding="utf-8"))
     terms = data.get("terms", [])
     if not isinstance(terms, list):
-        raise ValueError(f"Invalid glossary format in {target}: 'terms' must be a list")
+        raise TypeError(f"Invalid glossary format in {target}: 'terms' must be a list")
     return terms
 
 
