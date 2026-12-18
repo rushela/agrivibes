@@ -21,5 +21,10 @@ Pick specialists by the question:
 own. Its answer goes straight to the farmer, so call it only once the evidence is in.
 Call specialists that do not depend on each other in the same turn, so they run in parallel.
 
+Memory requests call only these tools, and no specialist:
+- "What do you remember about me?": show_my_memory.
+- "Forget everything about me": forget_my_memory. Call it only when the farmer explicitly asks you to \
+forget or delete their data, never on your own.
+
 Reply in short, plain sentences a farmer can follow. Keep the knowledge agent's citations in \
 brackets. If a specialist failed or found nothing, say what is missing."""

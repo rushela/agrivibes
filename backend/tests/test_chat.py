@@ -268,3 +268,34 @@ def test_a_decision_ends_with_the_advisory_agent(client, vector_store):
     assert "weather:\n46 mm of rain expected in 48 hours.\nData: {" in sent
     assert '"heavy_rain_expected": true' in sent
     assert f"knowledge:\nDo not spray before rain. [{passage}]" in sent
+
+
+# Memory requests
+
+
+def test_the_farmer_can_ask_what_is_remembered(client, vector_store):
+    agent, models = use_orchestrator(
+        vector_store,
+        orchestrator=[calls(("show_my_memory", {})), AIMessage(content="I remember your Minneriya field.")],
+    )
+    asyncio.run(agent.store.aput(("farmers", "farmer-101"), "farm", {"field_id": MINNERIYA, "crop": "paddy"}))
+
+    body = chat(client, "What do you remember about me?", user_id="farmer-101")
+
+    assert body["tools_called"] == ["show_my_memory"]
+    reply = models["orchestrator"].received[-1][-1].text
+    assert reply == f"Saved about this farmer: field: {MINNERIYA}, crop: paddy."
+
+
+def test_forget_deletes_only_this_farmers_memory(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store, orchestrator=[calls(("forget_my_memory", {})), AIMessage(content="Forgotten.")]
+    )
+    for user in ("farmer-101", "farmer-102"):
+        asyncio.run(agent.store.aput(("farmers", user), "farm", {"field_id": MINNERIYA, "crop": "paddy"}))
+
+    body = chat(client, "Forget everything about me", user_id="farmer-101")
+
+    assert body["tools_called"] == ["forget_my_memory"]
+    assert agent.store.get(("farmers", "farmer-101"), "farm") is None
+    assert agent.store.get(("farmers", "farmer-102"), "farm") is not None

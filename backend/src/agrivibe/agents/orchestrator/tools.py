@@ -15,6 +15,7 @@ from langgraph.types import Command
 
 from agrivibe.agents.fieldsat import FieldContext
 from agrivibe.agents.orchestrator.memory import AgriVibeState, FarmerContext, Finding, Requirements
+from agrivibe.service.memory import delete_farmer_memory
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def save_finding(name: str, finding: Finding, runtime: ToolRuntime) -> Command:
 
 
 @tool(parse_docstring=True)
-def save_requirements(
+async def save_requirements(
     field_id: str, crop: str, problem: str, timeframe: str, runtime: ToolRuntime[FarmerContext, AgriVibeState]
 ) -> Command:
     """Save what the farmer needs. Call it once you know the field, before you ask a specialist about it.
@@ -70,11 +71,31 @@ def save_requirements(
     requirements = Requirements(field_id=field_id, crop=crop, problem=problem, timeframe=timeframe)
     # Long-term memory: the farmer's field is still known in their next conversation.
     if runtime.store is not None:
-        runtime.store.put(("farmers", runtime.context.user_id), "farm", {"field_id": field_id, "crop": crop})
+        await runtime.store.aput(("farmers", runtime.context.user_id), "farm", {"field_id": field_id, "crop": crop})
     return Command(update={
         "requirements": requirements,
         "messages": [ToolMessage(f"Saved: {requirements}", tool_call_id=runtime.tool_call_id)],
     })
+
+
+@tool
+async def show_my_memory(runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
+    """Tell the farmer what AgriVibe remembers about them. Call it when they ask what you remember or know about them."""
+    saved = await runtime.store.aget(("farmers", runtime.context.user_id), "farm") if runtime.store else None
+    labels = {"field_id": "field", "crop": "crop", "variety": "variety", "sowing_date": "sowing date"}
+    facts = [f"{label}: {saved.value[key]}" for key, label in labels.items() if saved and saved.value.get(key)]
+    if not facts:
+        return "Nothing is saved about this farmer yet."
+    return "Saved about this farmer: " + ", ".join(facts) + "."
+
+
+@tool
+async def forget_my_memory(runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
+    """Delete everything saved about the farmer. Call it only when they explicitly ask you to forget their data."""
+    if runtime.store is None:
+        return "Nothing is saved about this farmer."
+    deleted = await delete_farmer_memory(runtime.store, runtime.context.user_id)
+    return f"Done. Everything saved about this farmer was deleted ({deleted} item(s))."
 
 
 def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, advisory_agent) -> list[BaseTool]:

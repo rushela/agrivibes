@@ -6,10 +6,11 @@ functions with fakes through app.dependency_overrides.
 
 from functools import lru_cache
 
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from langchain_pinecone import PineconeVectorStore
 from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
 
 from agrivibe.agents.advisory import build_advisory_agent
@@ -96,7 +97,7 @@ def get_answer_service() -> AnswerService:
     return AnswerService(rag_agent, get_tracer())
 
 
-def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
+def build_chat_service(settings: Settings, fieldsat: FieldSat, store: BaseStore | None = None) -> ChatService:
     """Builds the specialists and the orchestrator that calls them.
 
     Called once, from the lifespan in main.py: the FieldSat tools are only known after
@@ -105,6 +106,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     Args:
         settings: Application settings.
         fieldsat: The tools and instructions loaded from the FieldSat MCP server.
+        store: The long-term memory store, shared by every thread. In-memory when None.
 
     Returns:
         The service behind POST /chat.
@@ -127,8 +129,8 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     advisory_agent = build_advisory_agent(
         model, [*advisory_guardrails(settings), *prompt_tracing(settings, "agrivibe-advisory", ADVISORY_PROMPT)]
     )
-    # Both live in process memory, so they reset when the app restarts.
-    # In production they would be database-backed (Postgres, Redis).
+    # The checkpointer lives in process memory, so threads reset when the app restarts. The store does not
+    # reset: with DATABASE_URL it is PostgreSQL (see main.py).
     orchestrator = build_orchestrator(
         model,
         fieldsat,
@@ -137,7 +139,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         knowledge_agent,
         advisory_agent,
         checkpointer=InMemorySaver(),
-        store=InMemoryStore(),
+        store=store if store is not None else InMemoryStore(),
         guardrails=[*orchestrator_guardrails(
             settings,
             openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
@@ -151,3 +153,11 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
 def get_chat_service(request: Request) -> ChatService:
     """Returns the chat service the lifespan built at startup."""
     return request.app.state.chat_service
+
+
+def get_memory_store(request: Request) -> BaseStore:
+    """Returns the long-term memory store the lifespan opened at startup."""
+    store = getattr(request.app.state, "store", None)
+    if store is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Memory store is not available")
+    return store

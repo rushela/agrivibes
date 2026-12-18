@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     # The FieldSat MCP server from Level 6 Lesson 3. Port 8001, because this app uses 8000.
     fieldsat_url: str = "http://127.0.0.1:8001/mcp"
 
+    # Long-term memory. With no DATABASE_URL the app uses an in-memory store (tests, quick local runs).
+    database_url: str | None = None
+    # Guards DELETE /memory/{user_id}. Unset = no guard.
+    admin_api_key: SecretStr | None = None
+
     cors_origins: list[str] = ["http://localhost:3000"]
 
     # Langfuse tracing. Optional: with no keys the app runs without it.
