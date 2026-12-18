@@ -9,6 +9,7 @@ from agrivibe.core.guardrails import start_recording
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
+from agrivibe.service.threads import record_thread
 
 
 def tools_called(messages: list[BaseMessage]) -> list[str]:
@@ -67,7 +68,7 @@ class ChatService:
         if self.observability is not None:
             trace_id, tracer = self.observability.new_trace()
         if self.store is not None:
-            await self.store.aput(("threads", user_id), thread_id, {})  # user_id -> thread_ids, for DELETE /memory
+            await record_thread(self.store, user_id, thread_id, message)
         events = start_recording()  # guardrails and tool errors append here during the run
         result = await self.orchestrator.ainvoke(
             # The empty findings clear the last question's evidence (see merge_findings). The memory update

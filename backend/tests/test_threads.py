@@ -11,6 +11,7 @@ from langgraph.checkpoint.base import empty_checkpoint
 from agrivibe.db.postgres import postgres_persistence
 from agrivibe.dependencies import get_memory_store, get_settings
 from agrivibe.main import app
+from agrivibe.service.threads import delete_thread, record_thread
 from tests.test_chat import calls, chat, use_orchestrator
 
 
@@ -100,3 +101,195 @@ def test_a_checkpoint_survives_a_restart():
 
     assert found is not None
     assert found.checkpoint["id"] == checkpoint["id"]
+
+
+def mount_persistence(agent):
+    """Wires the test orchestrator's store and checkpointer into FastAPI for /threads routes."""
+    app.dependency_overrides[get_memory_store] = lambda: agent.store
+    app.state.checkpointer = agent.checkpointer
+
+
+def unmount_persistence():
+    if hasattr(app.state, "checkpointer"):
+        del app.state.checkpointer
+
+
+def test_list_threads_returns_empty_for_new_farmer(client, vector_store):
+    agent, _ = use_orchestrator(vector_store)
+    mount_persistence(agent)
+    try:
+        response = client.get("/threads/farmer-empty")
+    finally:
+        unmount_persistence()
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_list_threads_isolates_farmers_and_sorts_newest_first(client, vector_store):
+    agent, threads = two_farmers(client, vector_store, [AIMessage(content="Hello.")] * 3)
+    # Give thread "a" an older updated_at and thread "b" a newer one so ordering is deterministic.
+    asyncio.run(agent.store.aput(
+        ("threads", "farmer-101"), threads["farmer-101", "a"],
+        {"thread_id": threads["farmer-101", "a"], "title": "Older chat",
+         "created_at": "2026-10-01T10:00:00+00:00", "updated_at": "2026-10-01T10:00:00+00:00", "turns": 1},
+    ))
+    asyncio.run(agent.store.aput(
+        ("threads", "farmer-101"), threads["farmer-101", "b"],
+        {"thread_id": threads["farmer-101", "b"], "title": "Newer chat",
+         "created_at": "2026-10-02T10:00:00+00:00", "updated_at": "2026-10-02T10:00:00+00:00", "turns": 2},
+    ))
+    mount_persistence(agent)
+    try:
+        r101 = client.get("/threads/farmer-101")
+        r102 = client.get("/threads/farmer-102")
+    finally:
+        unmount_persistence()
+
+    assert r101.status_code == 200
+    assert [t["thread_id"] for t in r101.json()] == [threads["farmer-101", "b"], threads["farmer-101", "a"]]
+    assert [t["title"] for t in r101.json()] == ["Newer chat", "Older chat"]
+    assert [t["thread_id"] for t in r102.json()] == [threads["farmer-102", "a"]]
+
+
+def test_list_threads_handles_legacy_empty_metadata(client, vector_store):
+    agent, _ = use_orchestrator(vector_store)
+    asyncio.run(agent.store.aput(("threads", "farmer-101"), "legacy-12345678", {}))
+    mount_persistence(agent)
+    try:
+        response = client.get("/threads/farmer-101")
+    finally:
+        unmount_persistence()
+
+    assert response.status_code == 200
+    [summary] = response.json()
+    assert summary["thread_id"] == "legacy-12345678"
+    assert summary["title"] == "Conversation legacy-1"
+    assert summary["created_at"] and summary["updated_at"]
+
+
+def test_continuing_a_chat_preserves_title_and_updates_timestamp(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store,
+        orchestrator=[AIMessage(content="First reply."), AIMessage(content="Second reply.")],
+    )
+    first = chat(client, "I grow Bg 300 on my Minneriya field.", user_id="farmer-101")
+    before = agent.store.get(("threads", "farmer-101"), first["thread_id"]).value
+
+    chat(client, "When should I apply urea?", user_id="farmer-101", thread_id=first["thread_id"])
+    after = agent.store.get(("threads", "farmer-101"), first["thread_id"]).value
+
+    assert before["title"] == "I grow Bg 300 on my Minneriya field."
+    assert after["title"] == before["title"]
+    assert after["created_at"] == before["created_at"]
+    assert after["updated_at"] >= before["updated_at"]
+    assert after["turns"] == 2
+
+
+def test_get_thread_restores_history_and_enforces_ownership(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store,
+        orchestrator=[AIMessage(content="First reply."), AIMessage(content="Second reply.")],
+    )
+    first = chat(client, "Question one", user_id="farmer-101")
+    chat(client, "Question two", user_id="farmer-101", thread_id=first["thread_id"])
+    mount_persistence(agent)
+    try:
+        ok = client.get(f"/threads/farmer-101/{first['thread_id']}")
+        wrong_user = client.get(f"/threads/farmer-102/{first['thread_id']}")
+        missing = client.get("/threads/farmer-101/no-such-thread")
+    finally:
+        unmount_persistence()
+
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["thread_id"] == first["thread_id"]
+    assert body["title"] == "Question one"
+    assert [(t["message"], t["answer"]) for t in body["history"]] == [
+        ("Question one", "First reply."),
+        ("Question two", "Second reply."),
+    ]
+    assert wrong_user.status_code == 404
+    assert missing.status_code == 404
+
+
+def test_delete_single_thread_preserves_other_threads_and_farmer_facts(client, vector_store):
+    agent, threads = two_farmers(client, vector_store, [AIMessage(content="Hello.")] * 3)
+    target = threads["farmer-101", "a"]
+    kept = threads["farmer-101", "b"]
+    other = threads["farmer-102", "a"]
+    mount_persistence(agent)
+    try:
+        first_delete = client.delete(f"/threads/farmer-101/{target}")
+        repeat_delete = client.delete(f"/threads/farmer-101/{target}")
+        cross_user = client.delete(f"/threads/farmer-102/{kept}")
+        missing = client.delete("/threads/farmer-101/does-not-exist")
+    finally:
+        unmount_persistence()
+
+    assert first_delete.status_code == 204
+    assert repeat_delete.status_code == 404
+    assert cross_user.status_code == 404
+    assert missing.status_code == 404
+    # Target thread's index and checkpoint are gone.
+    assert target not in thread_ids(agent, "farmer-101")
+    assert not has_checkpoint(agent, target)
+    # Other thread, other farmer, and saved farmer facts are untouched.
+    assert thread_ids(agent, "farmer-101") == {kept}
+    assert has_checkpoint(agent, kept)
+    assert agent.store.get(("farmers", "farmer-101"), "farm").value == {"variety": "Bg 300"}
+    assert thread_ids(agent, "farmer-102") == {other}
+    assert has_checkpoint(agent, other)
+    assert agent.store.get(("farmers", "farmer-102"), "farm").value == {"variety": "Bg 300"}
+
+
+def test_delete_thread_does_not_remove_index_if_checkpointer_fails(vector_store):
+    agent, _ = use_orchestrator(vector_store)
+    asyncio.run(record_thread(agent.store, "farmer-101", "t-fail", "First question"))
+
+    class BrokenCheckpointer:
+        async def adelete_thread(self, thread_id: str) -> None:
+            raise RuntimeError("db down")
+
+    with pytest.raises(RuntimeError, match="db down"):
+        asyncio.run(delete_thread(agent.store, BrokenCheckpointer(), "farmer-101", "t-fail"))
+
+    assert agent.store.get(("threads", "farmer-101"), "t-fail") is not None
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL is not set")
+def test_individual_thread_deletion_in_postgres_preserves_other_thread_and_facts():
+    url = os.environ["TEST_DATABASE_URL"]
+    user_id = f"pg-farmer-{uuid.uuid4().hex[:8]}"
+    t1, t2 = f"test-{uuid.uuid4()}", f"test-{uuid.uuid4()}"
+    c1 = {"configurable": {"thread_id": t1, "checkpoint_ns": ""}}
+    c2 = {"configurable": {"thread_id": t2, "checkpoint_ns": ""}}
+
+    async def setup_and_delete():
+        async with postgres_persistence(url) as (store, saver):
+            await store.aput(("farmers", user_id), "farm", {"variety": "Bg 300"})
+            await record_thread(store, user_id, t1, "First conversation")
+            await record_thread(store, user_id, t2, "Second conversation")
+            await saver.aput(c1, empty_checkpoint(), {"source": "input", "step": 0}, {})
+            await saver.aput(c2, empty_checkpoint(), {"source": "input", "step": 0}, {})
+            assert await delete_thread(store, saver, user_id, t1) is True
+
+    async def verify_after_restart_and_cleanup():
+        async with postgres_persistence(url) as (store, saver):
+            t1_cp = await saver.aget_tuple(c1)
+            t2_cp = await saver.aget_tuple(c2)
+            t1_idx = await store.aget(("threads", user_id), t1)
+            t2_idx = await store.aget(("threads", user_id), t2)
+            facts = await store.aget(("farmers", user_id), "farm")
+            # Clean up test records.
+            await delete_thread(store, saver, user_id, t2)
+            await store.adelete(("farmers", user_id), "farm")
+            return t1_cp, t2_cp, t1_idx, t2_idx, facts
+
+    asyncio.run(setup_and_delete())
+    t1_cp, t2_cp, t1_idx, t2_idx, facts = asyncio.run(verify_after_restart_and_cleanup())
+
+    assert t1_cp is None and t1_idx is None
+    assert t2_cp is not None and t2_idx is not None
+    assert facts is not None and facts.value == {"variety": "Bg 300"}

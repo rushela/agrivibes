@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from agrivibe.api import ask, chat, feedback, knowledge, memory
+from agrivibe.api import ask, chat, feedback, knowledge, memory, threads
 from agrivibe.core.mcp import load_fieldsat
 from agrivibe.db.postgres import postgres_persistence
 from agrivibe.dependencies import build_chat_service, get_settings
@@ -60,6 +60,7 @@ app.include_router(ask.router)
 app.include_router(chat.router)
 app.include_router(feedback.router)
 app.include_router(memory.router)
+app.include_router(threads.router)
 
 
 @app.get("/health", tags=["system"])

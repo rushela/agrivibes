@@ -204,14 +204,81 @@ def test_the_chat_sanitises_html_from_the_backend():
     assert app.chat.sanitize_html is True
 
 
-def test_lesson2_answer_keeps_the_active_chat_without_a_saved_thread_list(fake, monkeypatch):
+def test_lesson2_answer_refreshes_the_sidebar_thread_list(fake, monkeypatch):
     monkeypatch.setattr(conversations.settings, "BACKEND_MODE", "lesson2")
-    fake(reply=REPLY)
+    fake(reply=REPLY, threads=[SUMMARY])
 
     messages, thread_id, turns, _, threads = chat.answer("Should I spray?", None, [])
 
     assert messages and thread_id == "thread-1" and turns == [REPLY]
-    assert threads.visible is False and threads.value is None
+    assert threads.value == "thread-1" and threads.choices[0] == ("Should I spray?", "thread-1")
+
+
+def test_failed_delete_keeps_the_conversation_in_the_sidebar(fake, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(gr, "Warning", lambda msg, *a, **k: warnings.append(msg))
+    fake_client = fake(threads=[SUMMARY])
+
+    def fail_delete(thread_id):
+        raise BackendUnavailable("Backend error")
+
+    fake_client.delete_thread = fail_delete
+    result = conversations.delete_thread("thread-1")
+
+    assert warnings == ["Backend error"]
+    assert all(item == gr.skip() for item in result)
+
+
+def test_deleting_an_inactive_conversation_keeps_the_active_chat(fake, monkeypatch):
+    monkeypatch.setattr(gr, "Info", lambda *a, **k: None)
+    fake_client = fake(threads=[SUMMARY])
+
+    messages, thread_id, turns, header, threads = conversations.delete_thread("thread-2", active_thread_id="thread-1")
+
+    assert ("delete_thread", "thread-2") in fake_client.calls
+    assert messages == gr.skip() and thread_id == gr.skip() and turns == gr.skip() and header == gr.skip()
+    assert threads.value == "thread-1" and threads.choices == [("Should I spray?", "thread-1")]
+
+
+def test_new_chat_clears_active_thread_and_keeps_sidebar_list(fake):
+    fake(threads=[SUMMARY])
+
+    messages, thread_id, turns, header, threads = conversations.fresh()
+
+    assert messages == [] and thread_id is None and turns == []
+    assert "New conversation" in header
+    assert threads.value is None and threads.choices == [("Should I spray?", "thread-1")]
+
+
+def test_continuing_a_selected_conversation_sends_its_thread_id(fake):
+    fake_client = fake(reply=REPLY, threads=[SUMMARY])
+
+    chat.answer("Follow-up question", "thread-1", [TURN])
+
+    assert fake_client.calls == [("chat", "Follow-up question", "thread-1")]
+
+
+def test_sidebar_elements_are_in_expected_order():
+    sidebar = next(c for c in app.demo.children if isinstance(c, gr.Sidebar))
+
+    def flatten(node):
+        for child in getattr(node, "children", []):
+            if isinstance(child, gr.Column):
+                yield from flatten(child)
+            else:
+                yield child
+
+    items = list(flatten(sidebar))
+    assert len(items) == 6
+    assert items[0].value == "### AgriVibe"
+    assert items[1].value == (
+        "Your conversations and saved farm details (field, variety, sowing date) are remembered across restarts. "
+        "Ask 'What do you remember about me?' or say 'Forget everything about me.'"
+    )
+    assert items[2].value == "New chat"
+    assert items[3].label == "Conversations"
+    assert items[4].value == "Delete conversation"
+    assert "app-farmer" in items[5].elem_classes
 
 
 # 👍/👎 (Lesson 3)

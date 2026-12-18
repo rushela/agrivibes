@@ -126,15 +126,28 @@ def test_lesson2_chat_supplies_demo_identity_and_keeps_the_thread():
     ]
 
 
-def test_lesson2_does_not_call_missing_saved_conversation_routes():
-    def handler(request):
-        pytest.fail(f"Unsupported request: {request.method} {request.url.path}")
+def test_lesson2_lists_reads_and_deletes_threads_with_user_id():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        if request.url.path == "/threads/farmer-001":
+            return httpx.Response(200, json=[SUMMARY])
+        return httpx.Response(200, json={**SUMMARY, "history": [TURN]})
 
     client = AgriVibeClient(
         "http://agrivibe.test", transport=httpx.MockTransport(handler), lesson2_user_id="farmer-001",
     )
-    assert client.list_threads() == []
-    with pytest.raises(ConversationNotFound, match="cannot be reopened"):
-        client.get_thread("old-thread")
-    with pytest.raises(BackendUnavailable, match="does not support deleting"):
-        client.delete_thread("old-thread")
+    [summary] = client.list_threads()
+    thread = client.get_thread("thread-1")
+    client.delete_thread("thread-1")
+
+    assert summary.title == "Is my Minneriya field stressed?"
+    assert len(thread.history) == 1
+    assert calls == [
+        ("GET", "/threads/farmer-001"),
+        ("GET", "/threads/farmer-001/thread-1"),
+        ("DELETE", "/threads/farmer-001/thread-1"),
+    ]
