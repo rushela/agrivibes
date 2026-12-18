@@ -7,7 +7,12 @@ from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext, format_memory_update_note
 from agrivibe.core.guardrails import start_recording
-from agrivibe.core.language import FALLBACK_NOTE, LanguageLayer, verify_direct_against_evidence
+from agrivibe.core.language import (
+    LanguageLayer,
+    detect_language,
+    is_script_pure,
+    verify_direct_against_evidence,
+)
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
@@ -107,13 +112,23 @@ class ChatService:
 
         if self.language_layer is not None and language != "en":
             if language_mode == "direct" and "ask_advisory_agent" in called:
-                # Stretch mode: Advisory Agent answered directly in Sinhala; verify its numbers against evidence.
+                # Stretch mode: Advisory Agent answered directly in Sinhala, or fell back to English
+                # if its direct output failed purity/number checks twice.
                 evidence_parts = [str(requirements or "")] + [str(f) for f in findings.values()]
                 evidence_text = "\n".join(evidence_parts)
-                translated_note = (await self.language_layer.translate_from_english(note, language))[0] if note else ""
-                advisory_ok = verify_direct_against_evidence(raw_answer, evidence_text)
-                checked_answer = raw_answer if advisory_ok else f"{FALLBACK_NOTE}\n\n{raw_answer}"
-                final_answer = f"{translated_note}\n\n{checked_answer}" if translated_note else checked_answer
+                direct_ok = (
+                    detect_language(raw_answer) == language
+                    and is_script_pure(raw_answer, language)
+                    and verify_direct_against_evidence(raw_answer, evidence_text)
+                )
+                if direct_ok:
+                    translated_note = (
+                        (await self.language_layer.translate_from_english(note, language))[0] if note else ""
+                    )
+                    final_answer = f"{translated_note}\n\n{raw_answer}" if translated_note else raw_answer
+                else:
+                    combined_english = f"{note}\n\n{raw_answer}" if note else raw_answer
+                    final_answer = (await self.language_layer.translate_from_english(combined_english, language))[0]
             else:
                 combined_english = f"{note}\n\n{raw_answer}" if note else raw_answer
                 final_answer = (await self.language_layer.translate_from_english(combined_english, language))[0]

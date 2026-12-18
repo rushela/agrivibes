@@ -12,6 +12,7 @@ Keeps all specialist agents running in English by:
 import json
 import logging
 import re
+import unicodedata
 from pathlib import Path
 
 from langchain_core.language_models import BaseChatModel
@@ -159,6 +160,50 @@ def verify_direct_against_evidence(direct_text: str, evidence_text: str) -> bool
     return answer_nums.issubset(evidence_nums) and answer_fields.issubset(evidence_fields)
 
 
+def is_script_pure(text: str, target_lang: str) -> bool:
+    """Checks that `text` contains only `target_lang` script and Latin/English letters.
+
+    Protected tokens (field IDs, varieties, ISO dates, citations) are stripped first.
+    Any remaining Unicode letter outside Sinhala (U+0D80-U+0DFF) and Latin (U+0041-U+024F)
+    — such as Hangul, Bengali, Cyrillic, CJK, or Arabic — causes this check to return False.
+    """
+    if target_lang == "en":
+        return True
+    cleaned = PROTECTED_TOKEN_PATTERN.sub(" ", text)
+    for ch in cleaned:
+        if not unicodedata.category(ch).startswith("L"):
+            continue
+        if target_lang == "si" and "\u0d80" <= ch <= "\u0dff":
+            continue
+        if ch.isascii() or "\u0041" <= ch <= "\u024f":
+            continue
+        return False
+    return True
+
+
+def direct_advisory_instruction(
+    target_lang: str,
+    glossary: list[dict[str, str]] | None = None,
+    strict: bool = False,
+) -> str:
+    """Builds the direct-language instruction and glossary block for the Advisory Agent."""
+    lang_name = LANGUAGE_NAMES.get(target_lang, target_lang)
+    terms = glossary if glossary is not None else load_glossary()
+    glossary_block = format_glossary(terms, target_lang)
+    strict_line = (
+        f"\nCRITICAL: Do NOT use any Korean, Bengali, Cyrillic, Chinese, or other foreign characters. "
+        f"Write ONLY in {lang_name} script and English letters, and keep all numbers and IDs exact."
+        if strict
+        else ""
+    )
+    return (
+        f"\n\nIMPORTANT: Write your recommendation directly in {lang_name}. "
+        f"Write only in {lang_name}. Use only {lang_name} and English letters. "
+        "Keep numbers, units, dates and IDs exactly as given.\n"
+        f"Use this farm glossary:\n{glossary_block}{strict_line}"
+    )
+
+
 class LanguageLayer:
     """Translates farmer messages to English and verifies translated answers back."""
 
@@ -185,7 +230,8 @@ class LanguageLayer:
 
         strict_note = (
             "\nCRITICAL: You MUST keep every __TOKEN_0__, __TOKEN_1__, ... placeholder "
-            "and every number, percentage, range, and date EXACTLY as written."
+            "and every number, percentage, range, and date EXACTLY as written. "
+            "Use ONLY Sinhala script and English/Latin letters; never mix other scripts."
             if strict
             else ""
         )
@@ -229,7 +275,11 @@ class LanguageLayer:
 
         for strict in (False, True):
             translated, placeholders_ok = await self._translate(english_text, "en", target_lang, strict=strict)
-            if placeholders_ok and verify_numbers_and_fields(english_text, translated):
+            if (
+                placeholders_ok
+                and verify_numbers_and_fields(english_text, translated)
+                and is_script_pure(translated, target_lang)
+            ):
                 return translated, True
             logger.warning(
                 "Output translation check failed (placeholders_ok=%s, strict=%s)",

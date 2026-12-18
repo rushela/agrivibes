@@ -72,7 +72,8 @@ curl -sS -X POST http://localhost:8000/chat \
 
 **Expected behaviour:**
 - Both return `language: "si"` and call the same specialists (`tools_called`).
-- `"translate"` runs `LanguageLayer` on the output; `"direct"` instructs `ask_advisory_agent` (`return_direct=True`) to write Sinhala directly and verifies its numbers against `findings` + `requirements`.
+- `"translate"` runs `LanguageLayer` on the output (with glossary, number check, and script-purity check).
+- `"direct"` injects the farm glossary into `ask_advisory_agent` (`return_direct=True`) and instructs it to write only in Sinhala + English letters. Both a **script-purity check** (rejecting foreign scripts like Hangul, Bengali, Cyrillic, CJK) and a **number check** against `findings` + `requirements` run on the reply. If either check fails, it retries once with a stricter prompt, then automatically falls back to the glossary-backed translate pipeline (and ultimately `FALLBACK_NOTE` + English if needed), so corrupted text is never returned.
 
 ---
 

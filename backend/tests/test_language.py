@@ -17,6 +17,7 @@ from agrivibe.core.language import (
     LanguageLayer,
     detect_language,
     extract_numbers_and_field_ids,
+    is_script_pure,
     load_glossary,
     mask_protected_tokens,
     normalize_digits,
@@ -302,6 +303,19 @@ def test_chat_guardrail_refusal_on_sinhala_input(client, vector_store):
     assert models["orchestrator"].calls == 0
 
 
+def test_script_purity_allows_sinhala_english_and_protected_tokens():
+    # Clean Sinhala + English words + protected tokens -> pure
+    assert is_script_pure(
+        "රැඳී සිටින්න: SL-PADDY-MINNERIYA හි Bg 300 (2026-03-15) 46 mm [paddy_guide:p3] (weather).",
+        "si",
+    )
+    # Hangul, Bengali, Mongolian, Cyrillic, CJK -> impure
+    assert not is_script_pure("නිර්추천: පොහොර යොදන්න.", "si")
+    assert not is_script_pure("වත්মান өсөлтийн", "si")
+    assert not is_script_pure("රැඳී සිටින්න বাংলা", "si")
+    assert not is_script_pure("පොහොර 肥料", "si")
+
+
 def test_chat_direct_mode_advisory_in_sinhala_passes_number_check(client, vector_store):
     req = {
         "field_id": "SL-PADDY-MINNERIYA",
@@ -341,22 +355,26 @@ def test_chat_direct_mode_advisory_in_sinhala_passes_number_check(client, vector
     assert body["language"] == "si"
     assert body["language_mode"] == "direct"
     assert translator_model.calls == 1  # input only; advisory answered directly
-    assert "Write your recommendation directly in Sinhala" in models["advisory"].received[0][-1].content
+    advisory_prompt = models["advisory"].received[0][-1].content
+    assert "Write only in Sinhala. Use only Sinhala and English letters." in advisory_prompt
+    assert "top-dressing = මතුපිට පොහොර යෙදීම" in advisory_prompt
     assert "46 mm" in body["answer"]
     assert not body["answer"].startswith(FALLBACK_NOTE)
 
 
-def test_chat_direct_mode_advisory_number_mismatch_adds_note(client, vector_store):
+def test_chat_direct_mode_impure_script_retries_then_falls_back_to_translate(client, vector_store):
     req = {
         "field_id": "SL-PADDY-MINNERIYA",
         "crop": "paddy",
         "problem": "fertilise this week",
         "timeframe": "this week",
     }
-    _build_chat_with_language(
+    models, translator_model, _ = _build_chat_with_language(
         vector_store,
         translator_replies=[
             AIMessage(content="Should I fertilise __TOKEN_0__ this week?"),
+            # Fallback translate pipeline translates the English advisory answer
+            AIMessage(content="රැඳී සිටින්න: __TOKEN_0__ හි 46 mm වැසි ඇත (weather)."),
         ],
         orchestrator=[
             _tool_call("save_requirements", req),
@@ -368,8 +386,61 @@ def test_chat_direct_mode_advisory_number_mismatch_adds_note(client, vector_stor
             AIMessage(content="46 mm of rain expected in 48 hours."),
         ],
         advisory=[
-            # 99 mm is not in the weather evidence!
+            # Attempt 1: Hangul mixed in
+            AIMessage(content="නිර්추천: SL-PADDY-MINNERIYA හි 46 mm වැසි ඇත."),
+            # Attempt 2 (strict retry): Bengali mixed in
+            AIMessage(content="රැඳී සිටින්න বাংলা: SL-PADDY-MINNERIYA හි 46 mm වැසි ඇත."),
+            # Attempt 3: English fallback from advisory_agent -> translated by LanguageLayer
+            AIMessage(content="Wait: 46 mm of rain expected on SL-PADDY-MINNERIYA (weather)."),
+        ],
+    )
+
+    resp = client.post(
+        "/chat",
+        json={
+            "message": "SL-PADDY-MINNERIYA හි මේ සතියේ පොහොර යොදන්නද?",
+            "user_id": "farmer-si-direct-impure",
+            "language_mode": "direct",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert models["advisory"].calls == 3  # direct + strict retry + English fallback
+    assert translator_model.calls == 2  # input + fallback translate
+    assert body["answer"] == "රැඳී සිටින්න: SL-PADDY-MINNERIYA හි 46 mm වැසි ඇත (weather)."
+    assert is_script_pure(body["answer"], "si")
+
+
+def test_chat_direct_mode_advisory_number_mismatch_falls_back_to_translate_then_english(client, vector_store):
+    req = {
+        "field_id": "SL-PADDY-MINNERIYA",
+        "crop": "paddy",
+        "problem": "fertilise this week",
+        "timeframe": "this week",
+    }
+    _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="Should I fertilise __TOKEN_0__ this week?"),
+            # Fallback translator also fails number check twice -> English + FALLBACK_NOTE
+            AIMessage(content="__TOKEN_0__ හි 99 mm වැසි ඇත."),
+            AIMessage(content="__TOKEN_0__ හි 99 mm වැසි ඇත."),
+        ],
+        orchestrator=[
+            _tool_call("save_requirements", req),
+            _tool_call("ask_weather_agent", {"task": "Rain next 48 hours"}),
+            _tool_call("ask_advisory_agent", {"decision": "Should the farmer fertilise this week?"}),
+        ],
+        weather=[
+            _tool_call("get_weather_context", {"field_id": "SL-PADDY-MINNERIYA"}),
+            AIMessage(content="46 mm of rain expected in 48 hours."),
+        ],
+        advisory=[
+            # Attempt 1 & 2: 99 mm is not in weather evidence
             AIMessage(content="රැඳී සිටින්න: SL-PADDY-MINNERIYA හි 99 mm වැසි ඇත."),
+            AIMessage(content="රැඳී සිටින්න: SL-PADDY-MINNERIYA හි 99 mm වැසි ඇත."),
+            # Attempt 3: English fallback
+            AIMessage(content="Wait: 46 mm of rain expected on SL-PADDY-MINNERIYA."),
         ],
     )
 
@@ -385,3 +456,22 @@ def test_chat_direct_mode_advisory_number_mismatch_adds_note(client, vector_stor
     body = resp.json()
     assert body["language_mode"] == "direct"
     assert body["answer"].startswith(FALLBACK_NOTE)
+    assert "46 mm of rain expected on SL-PADDY-MINNERIYA" in body["answer"]
+
+
+def test_translate_from_english_impure_script_triggers_fallback():
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(content="නිර්추천: __TOKEN_0__ හි 20 mm වැසි ඇත."),
+            AIMessage(content="නිර්추천: __TOKEN_0__ හි 20 mm වැසි ඇත."),
+        ]
+    )
+    layer = LanguageLayer(model)
+    english = "SL-PADDY-MINNERIYA has 20 mm of rain."
+
+    answer, verified = asyncio.run(layer.translate_from_english(english, "si"))
+
+    assert verified is False
+    assert model.calls == 2
+    assert answer.startswith(FALLBACK_NOTE)
+    assert english in answer
