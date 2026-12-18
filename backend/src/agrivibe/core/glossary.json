@@ -1,0 +1,16 @@
+{
+  "terms": [
+    {"en": "top-dressing", "si": "මතුපිට පොහොර යෙදීම"},
+    {"en": "basal dressing", "si": "මූලික පොහොර යෙදීම"},
+    {"en": "urea", "si": "යූරියා"},
+    {"en": "paddy", "si": "වී"},
+    {"en": "panicle initiation", "si": "කරල් පීදීමේ අවධිය"},
+    {"en": "tillering", "si": "පඳුරු දැමීම"},
+    {"en": "bund", "si": "නියර"},
+    {"en": "nursery", "si": "තවාන"},
+    {"en": "fungicide", "si": "දිලීර නාශකය"},
+    {"en": "waterlogging", "si": "ජලය බැස නොයාම"},
+    {"en": "sowing", "si": "වැපිරීම"},
+    {"en": "fertiliser", "si": "පොහොර"}
+  ]
+}
