@@ -13,7 +13,7 @@ from tests.test_chat import calls, chat, use_orchestrator
 
 ALLOWED = {"list_fields", "save_requirements", "ask_weather_agent",
            "ask_farm_context_agent", "ask_knowledge_agent", "ask_advisory_agent",
-           "show_my_memory", "forget_my_memory"}
+           "show_my_memory", "forget_my_memory", "save_farm_facts"}
 INJECT = "SL-PADDY-INJECT"
 
 

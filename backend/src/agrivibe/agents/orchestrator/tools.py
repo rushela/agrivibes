@@ -8,8 +8,9 @@ specialist's report to the findings.
 
 import json
 import logging
+import re
 
-from langchain.messages import ToolMessage
+from langchain.messages import HumanMessage, ToolMessage
 from langchain.tools import BaseTool, ToolRuntime, tool
 from langgraph.types import Command
 
@@ -69,13 +70,128 @@ async def save_requirements(
         timeframe: The period it is about, for example "this week". Use "now" if the farmer gave none.
     """
     requirements = Requirements(field_id=field_id, crop=crop, problem=problem, timeframe=timeframe)
-    # Long-term memory: the farmer's field is still known in their next conversation.
-    if runtime.store is not None:
-        await runtime.store.aput(("farmers", runtime.context.user_id), "farm", {"field_id": field_id, "crop": crop})
     return Command(update={
         "requirements": requirements,
         "messages": [ToolMessage(f"Saved: {requirements}", tool_call_id=runtime.tool_call_id)],
     })
+
+
+def normalise(text: str) -> str:
+    """Lowercases text and drops spaces and hyphens, so "Bg 300" matches "BG-300"."""
+    return text.casefold().replace(" ", "").replace("-", "")
+
+
+# Verification fields: only their full id counts, never a word from it (a crop "looks poor").
+FULL_ID_ONLY = ("POOR", "SAT-FAIL", "WEATHER-FAIL", "SLOW", "INJECT")
+
+
+def has_word(phrase: str, text: str) -> bool:
+    """True when `phrase` is in `text` as whole words, ignoring case. A space or hyphen matches either."""
+    words = [re.escape(word) for word in re.split(r"[\s-]+", phrase.strip())]
+    return re.search(r"(?<!\w)" + r"[\s-]+".join(words) + r"(?!\w)", text, re.IGNORECASE) is not None
+
+
+def field_is_named(field: dict, message: str) -> bool:
+    """True when the farmer named this field: its full id, or its name or place as whole words."""
+    if has_word(field["id"], message):
+        return True
+    if any(marker in field["id"] for marker in FULL_ID_ONLY):
+        return False
+    place = field["id"].split("-", 2)[-1]  # SL-PADDY-KALA-WEWA -> KALA-WEWA
+    return has_word(field["name"], message) or has_word(place, message)
+
+
+def latest_farmer_message(state: AgriVibeState) -> str:
+    """The text of the farmer's latest message in this conversation."""
+    return next((m.text for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+
+
+async def saved_facts_brief(runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
+    """The saved variety and sowing date as brief lines for a specialist, or "" when none are saved."""
+    saved = await runtime.store.aget(("farmers", runtime.context.user_id), "farm") if runtime.store else None
+    labels = {"variety": "Variety", "sowing_date": "Sowing date"}
+    lines = [f"{label}: {saved.value[key]}" for key, label in labels.items() if saved and saved.value.get(key)]
+    if not lines:
+        return ""
+    return "Farmer-stated variety / sowing date (use these, not the farm records):\n" + "\n".join(lines) + "\n\n"
+
+
+def make_save_farm_facts(list_fields: BaseTool) -> BaseTool:
+    """Builds save_farm_facts, which needs FieldSat's list_fields to check a field against the registry.
+
+    Args:
+        list_fields: FieldSat's list_fields tool. Its answer is read once and kept.
+
+    Returns:
+        The save_farm_facts tool.
+    """
+    registry: list[dict] = []
+
+    async def registered_fields() -> list[dict]:
+        if not registry:
+            result = await list_fields.ainvoke({})
+            if isinstance(result, list):  # MCP content blocks: [{"type": "text", "text": "<json>"}]
+                result = "".join(block.get("text", "") for block in result)
+            registry.extend(json.loads(result)["fields"])
+        return registry
+
+    @tool(parse_docstring=True)
+    async def save_farm_facts(
+        runtime: ToolRuntime[FarmerContext, AgriVibeState],
+        field_id: str | None = None,
+        variety: str | None = None,
+        sowing_date: str | None = None,
+    ) -> Command:
+        """Save the field, rice variety or sowing date the farmer stated in their latest message.
+
+        Call it only when the farmer says one of them. Never infer or guess a value. Each value is checked
+        against the farmer's message and a value that is not in it is rejected.
+
+        Args:
+            field_id: The field's ID as FieldSat gives it, only if the farmer named that field.
+            variety: The variety exactly as the farmer wrote it, for example "Bg 300".
+            sowing_date: The sowing date exactly as the farmer wrote it, for example "10 October". No year added.
+        """
+        message = latest_farmer_message(runtime.state)
+        accepted: dict[str, str] = {}
+        rejected: list[str] = []
+        if variety:
+            if normalise(variety) in normalise(message):
+                accepted["variety"] = variety
+            else:
+                rejected.append(f"variety '{variety}' (the farmer did not say it)")
+        if sowing_date:
+            if sowing_date.casefold() in message.casefold():
+                accepted["sowing_date"] = sowing_date
+            else:
+                rejected.append(f"sowing date '{sowing_date}' (the farmer did not write it exactly like this)")
+        if field_id:
+            field = next((f for f in await registered_fields() if f["id"] == field_id), None)
+            if field and field_is_named(field, message):
+                accepted["field_id"] = field_id
+            else:
+                rejected.append(f"field '{field_id}' (not a registered field the farmer named)")
+
+        saved = await runtime.store.aget(("farmers", runtime.context.user_id), "farm") if runtime.store else None
+        record = dict(saved.value) if saved else {}
+        changes = [
+            {"fact": "field" if key == "field_id" else key, "old": record.get(key), "new": value}
+            for key, value in accepted.items()
+            if record.get(key) != value
+        ]
+        if changes and runtime.store is not None:
+            await runtime.store.aput(("farmers", runtime.context.user_id), "farm", record | accepted)
+        text = "Saved to memory: " + (", ".join(f"{c['fact']} {c['new']}" for c in changes) or "nothing new") + "."
+        if changes:
+            text += " The farmer is told about this automatically: do not repeat it."
+        if rejected:
+            text += " Rejected, not saved: " + "; ".join(rejected) + ". Ask the farmer instead of guessing."
+        return Command(update={
+            "memory_update": changes,
+            "messages": [ToolMessage(text, tool_call_id=runtime.tool_call_id)],
+        })
+
+    return save_farm_facts
 
 
 @tool
@@ -168,7 +284,7 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
             question: A complete question that makes sense on its own, for example "When is the first
                 top dressing due for Bg 300 sown on 2 October 2026?"
         """
-        task = brief(question, runtime.state.get("requirements"))
+        task = await saved_facts_brief(runtime) + brief(question, runtime.state.get("requirements"))
         try:
             result = await knowledge_agent.ainvoke({"messages": [{"role": "user", "content": task}]})
             answer = result["structured_response"]  # a CitedAnswer
@@ -198,7 +314,7 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
         # The Advisory Agent has no tools: every finding in central memory goes into its message.
         findings = runtime.state.get("findings") or {}
         evidence = "\n\n".join(f"{name}:\n{as_text(finding)}" for name, finding in findings.items())
-        task = brief(
+        task = await saved_facts_brief(runtime) + brief(
             f"Decision to make: {decision}\n\nEvidence:\n{evidence or 'None. No specialist was asked.'}",
             runtime.state.get("requirements"),
         )

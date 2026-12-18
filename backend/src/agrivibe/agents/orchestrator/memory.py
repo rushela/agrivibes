@@ -5,7 +5,8 @@
 - State (`AgriVibeState`): one conversation, saved per thread_id by the checkpointer.
   `messages` belong to the orchestrator alone. `requirements` and `findings` are the shared
   workflow state: specialist tools read the requirements and write their findings.
-- Store: what outlives a conversation. Each farmer's field, under ("farmers", user_id).
+- Store: what outlives a conversation. The facts a farmer stated (field, variety, sowing date), under
+  ("farmers", user_id).
 """
 
 from dataclasses import dataclass
@@ -56,14 +57,35 @@ class AgriVibeState(AgentState):
 
     requirements: NotRequired[Requirements]
     findings: Annotated[dict[str, Finding], merge_findings]
+    memory_update: NotRequired[list[dict] | None]  # what save_farm_facts changed this turn; reset every turn
+
+
+def format_memory_update_note(changes: list[dict] | None) -> str:
+    """Writes the note that tells the farmer what was saved or changed in their memory.
+
+    Args:
+        changes: The `memory_update` list: {"fact": "field" | "variety" | "sowing_date", "old": ..., "new": ...}.
+
+    Returns:
+        For example "Saved: variety Bg 300. Updated: field SL-PADDY-MINNERIYA → SL-PADDY-KALA-WEWA." Empty
+        when nothing changed.
+    """
+    parts = []
+    for change in changes or []:
+        fact = change["fact"].replace("_", " ")
+        if change["old"] is None:
+            parts.append(f"Saved: {fact} {change['new']}.")
+        else:
+            parts.append(f"Updated: {fact} {change['old']} → {change['new']}.")
+    return " ".join(parts)
 
 
 @dynamic_prompt
 async def remember_the_farm(request: ModelRequest[FarmerContext]) -> str:
-    """Adds the farmer's saved field, from the store, to the orchestrator's system prompt.
+    """Adds the facts the farmer told us earlier, from the store, to the orchestrator's system prompt.
 
-    This runs before every model call, so a new conversation already knows the field the
-    farmer talked about last time.
+    This runs before every model call, so a new conversation already knows the farmer's field,
+    variety and sowing date.
     """
     prompt = request.system_prompt or ""
     store = request.runtime.store
@@ -71,5 +93,11 @@ async def remember_the_farm(request: ModelRequest[FarmerContext]) -> str:
     saved = await store.aget(("farmers", request.runtime.context.user_id), "farm") if store else None
     if saved is None:
         return prompt
-    farm = saved.value
-    return prompt + f"\n\nThis farmer's saved field is {farm['field_id']} ({farm['crop']}). Use it when they do not name a field."
+    labels = {"field_id": "field", "variety": "variety", "sowing_date": "sowing date"}
+    facts = [f"{label}: {saved.value[key]}" for key, label in labels.items() if saved.value.get(key)]
+    if not facts:
+        return prompt
+    return (
+        prompt + f"\n\nWhat this farmer told us earlier: {', '.join(facts)}. Use these when they do not name them. "
+        "If you need a field, variety or sowing date that is not saved, ask the farmer. Do not guess."
+    )

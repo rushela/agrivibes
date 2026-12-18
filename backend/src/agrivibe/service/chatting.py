@@ -3,7 +3,7 @@ from uuid import uuid4
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
 
-from agrivibe.agents.orchestrator.memory import FarmerContext
+from agrivibe.agents.orchestrator.memory import FarmerContext, format_memory_update_note
 from agrivibe.core.guardrails import start_recording
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
@@ -64,18 +64,22 @@ class ChatService:
             trace_id, tracer = self.observability.new_trace()
         events = start_recording()  # guardrails and tool errors append here during the run
         result = await self.orchestrator.ainvoke(
-            # The empty findings clear the last question's evidence (see merge_findings).
-            {"messages": [{"role": "user", "content": message}], "findings": {}},
+            # The empty findings clear the last question's evidence (see merge_findings). The memory update
+            # is reset too, so only this turn's changes are reported.
+            {"messages": [{"role": "user", "content": message}], "findings": {}, "memory_update": None},
             run_config("chat", thread_id, tracer, user_id, self.tags),
             context=FarmerContext(user_id=user_id),
         )
         if self.observability is not None and trace_id is not None:
             self.observability.record_events(trace_id, events)
+        # The note is added here, not by the model, so the farmer always hears what was saved or changed.
+        note = format_memory_update_note(result.get("memory_update"))
+        answer = result["messages"][-1].text
         return ChatResponse(
             message=message,
             user_id=user_id,
             thread_id=thread_id,
-            answer=result["messages"][-1].text,
+            answer=f"{note}\n\n{answer}" if note else answer,
             tools_called=tools_called(current_turn(result["messages"])),
             requirements=result.get("requirements"),
             findings=result.get("findings") or {},
