@@ -17,6 +17,7 @@ from langgraph.types import Command
 
 from agrivibe.agents.fieldsat import FieldContext
 from agrivibe.agents.orchestrator.memory import AgriVibeState, FarmerContext, Finding, Requirements
+from agrivibe.core.language import LANGUAGE_NAMES
 from agrivibe.service.memory import delete_farmer_memory
 
 logger = logging.getLogger(__name__)
@@ -341,6 +342,13 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
             f"Decision to make: {decision}\n\nEvidence:\n{evidence or 'None. No specialist was asked.'}",
             runtime.state.get("requirements"),
         )
+        if runtime.context.language_mode == "direct" and runtime.context.target_language != "en":
+            lang_name = LANGUAGE_NAMES.get(runtime.context.target_language, runtime.context.target_language)
+            task += (
+                f"\n\nIMPORTANT: Write your recommendation directly in {lang_name}. "
+                "Keep all field IDs (like SL-PADDY-*), variety names, ISO dates, citation IDs in brackets, "
+                "and exact numbers from the evidence unchanged."
+            )
         try:
             result = await advisory_agent.ainvoke({"messages": [{"role": "user", "content": task}]})
             return result["messages"][-1].text

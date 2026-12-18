@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -6,7 +7,7 @@ from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext, format_memory_update_note
 from agrivibe.core.guardrails import start_recording
-from agrivibe.core.language import LanguageLayer
+from agrivibe.core.language import FALLBACK_NOTE, LanguageLayer, verify_direct_against_evidence
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
@@ -55,7 +56,13 @@ class ChatService:
         self.store = store
         self.language_layer = language_layer
 
-    async def chat(self, message: str, user_id: str, thread_id: str | None = None) -> ChatResponse:
+    async def chat(
+        self,
+        message: str,
+        user_id: str,
+        thread_id: str | None = None,
+        language_mode: Literal["translate", "direct"] = "translate",
+    ) -> ChatResponse:
         """Sends one message to the orchestrator and returns its reply.
 
         Args:
@@ -87,28 +94,42 @@ class ChatService:
             # is reset too, so only this turn's changes are reported.
             {"messages": [{"role": "user", "content": agent_message}], "findings": {}, "memory_update": None},
             run_config("chat", thread_id, tracer, user_id, self.tags),
-            context=FarmerContext(user_id=user_id),
+            context=FarmerContext(user_id=user_id, target_language=language, language_mode=language_mode),
         )
         if self.observability is not None and trace_id is not None:
             self.observability.record_events(trace_id, events)
         # The note is added here, not by the model, so the farmer always hears what was saved or changed.
         note = format_memory_update_note(result.get("memory_update"))
-        english_answer = result["messages"][-1].text
-        combined_english = f"{note}\n\n{english_answer}" if note else english_answer
-        final_answer = (
-            (await self.language_layer.translate_from_english(combined_english, language))[0]
-            if self.language_layer is not None and language != "en"
-            else combined_english
-        )
+        raw_answer = result["messages"][-1].text
+        called = tools_called(current_turn(result["messages"]))
+        findings = result.get("findings") or {}
+        requirements = result.get("requirements")
+
+        if self.language_layer is not None and language != "en":
+            if language_mode == "direct" and "ask_advisory_agent" in called:
+                # Stretch mode: Advisory Agent answered directly in Sinhala; verify its numbers against evidence.
+                evidence_parts = [str(requirements or "")] + [str(f) for f in findings.values()]
+                evidence_text = "\n".join(evidence_parts)
+                translated_note = (await self.language_layer.translate_from_english(note, language))[0] if note else ""
+                advisory_ok = verify_direct_against_evidence(raw_answer, evidence_text)
+                checked_answer = raw_answer if advisory_ok else f"{FALLBACK_NOTE}\n\n{raw_answer}"
+                final_answer = f"{translated_note}\n\n{checked_answer}" if translated_note else checked_answer
+            else:
+                combined_english = f"{note}\n\n{raw_answer}" if note else raw_answer
+                final_answer = (await self.language_layer.translate_from_english(combined_english, language))[0]
+        else:
+            final_answer = f"{note}\n\n{raw_answer}" if note else raw_answer
+
         return ChatResponse(
             message=message,
             user_id=user_id,
             thread_id=thread_id,
             answer=final_answer,
-            tools_called=tools_called(current_turn(result["messages"])),
-            requirements=result.get("requirements"),
-            findings=result.get("findings") or {},
+            tools_called=called,
+            requirements=requirements,
+            findings=findings,
             trace_id=trace_id,
             guardrails=sorted({name for name, _ in events}),
             language=language,
+            language_mode=language_mode,
         )

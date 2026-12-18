@@ -152,6 +152,13 @@ def verify_numbers_and_fields(english_text: str, translated_text: str) -> bool:
     return expected_nums.issubset(actual_nums) and expected_fields.issubset(actual_fields)
 
 
+def verify_direct_against_evidence(direct_text: str, evidence_text: str) -> bool:
+    """Checks that every number and field ID in a direct-mode answer appears in the evidence."""
+    answer_nums, answer_fields = extract_numbers_and_field_ids(direct_text)
+    evidence_nums, evidence_fields = extract_numbers_and_field_ids(evidence_text)
+    return answer_nums.issubset(evidence_nums) and answer_fields.issubset(evidence_fields)
+
+
 class LanguageLayer:
     """Translates farmer messages to English and verifies translated answers back."""
 

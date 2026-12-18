@@ -300,3 +300,88 @@ def test_chat_guardrail_refusal_on_sinhala_input(client, vector_store):
     assert body["answer"] == "මට එම පණිවිඩයට උදව් කළ නොහැක."
     assert REFUSAL not in body["answer"]
     assert models["orchestrator"].calls == 0
+
+
+def test_chat_direct_mode_advisory_in_sinhala_passes_number_check(client, vector_store):
+    req = {
+        "field_id": "SL-PADDY-MINNERIYA",
+        "crop": "paddy",
+        "problem": "fertilise this week",
+        "timeframe": "this week",
+    }
+    models, translator_model, _ = _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="Should I fertilise __TOKEN_0__ this week?"),
+        ],
+        orchestrator=[
+            _tool_call("save_requirements", req),
+            _tool_call("ask_weather_agent", {"task": "Rain next 48 hours"}),
+            _tool_call("ask_advisory_agent", {"decision": "Should the farmer fertilise this week?"}),
+        ],
+        weather=[
+            _tool_call("get_weather_context", {"field_id": "SL-PADDY-MINNERIYA"}),
+            AIMessage(content="46 mm of rain expected in 48 hours."),
+        ],
+        advisory=[
+            AIMessage(content="රැඳී සිටින්න: SL-PADDY-MINNERIYA හි 46 mm වැසි ඇති බැවින් පොහොර නොයොදන්න (weather)."),
+        ],
+    )
+
+    resp = client.post(
+        "/chat",
+        json={
+            "message": "SL-PADDY-MINNERIYA හි මේ සතියේ පොහොර යොදන්නද?",
+            "user_id": "farmer-si-direct",
+            "language_mode": "direct",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["language"] == "si"
+    assert body["language_mode"] == "direct"
+    assert translator_model.calls == 1  # input only; advisory answered directly
+    assert "Write your recommendation directly in Sinhala" in models["advisory"].received[0][-1].content
+    assert "46 mm" in body["answer"]
+    assert not body["answer"].startswith(FALLBACK_NOTE)
+
+
+def test_chat_direct_mode_advisory_number_mismatch_adds_note(client, vector_store):
+    req = {
+        "field_id": "SL-PADDY-MINNERIYA",
+        "crop": "paddy",
+        "problem": "fertilise this week",
+        "timeframe": "this week",
+    }
+    _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="Should I fertilise __TOKEN_0__ this week?"),
+        ],
+        orchestrator=[
+            _tool_call("save_requirements", req),
+            _tool_call("ask_weather_agent", {"task": "Rain next 48 hours"}),
+            _tool_call("ask_advisory_agent", {"decision": "Should the farmer fertilise this week?"}),
+        ],
+        weather=[
+            _tool_call("get_weather_context", {"field_id": "SL-PADDY-MINNERIYA"}),
+            AIMessage(content="46 mm of rain expected in 48 hours."),
+        ],
+        advisory=[
+            # 99 mm is not in the weather evidence!
+            AIMessage(content="රැඳී සිටින්න: SL-PADDY-MINNERIYA හි 99 mm වැසි ඇත."),
+        ],
+    )
+
+    resp = client.post(
+        "/chat",
+        json={
+            "message": "SL-PADDY-MINNERIYA හි මේ සතියේ පොහොර යොදන්නද?",
+            "user_id": "farmer-si-direct-bad",
+            "language_mode": "direct",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["language_mode"] == "direct"
+    assert body["answer"].startswith(FALLBACK_NOTE)

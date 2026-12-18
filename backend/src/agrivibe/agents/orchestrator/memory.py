@@ -18,9 +18,11 @@ from langchain.agents.middleware import ModelRequest, dynamic_prompt
 
 @dataclass
 class FarmerContext:
-    """Who is asking. Passed with every run."""
+    """Who is asking (and optional language-mode metadata). Passed with every run."""
 
     user_id: str
+    target_language: str = "en"
+    language_mode: str = "translate"
 
 
 class Requirements(TypedDict):
