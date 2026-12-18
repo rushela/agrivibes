@@ -60,23 +60,22 @@ class AgriVibeClient:
         """Sends the farmer's 👍/👎 on one reply. The backend stores it as a Langfuse score (Lesson 3)."""
         self._call("POST", "/feedback", json={"trace_id": trace_id, "positive": positive})
 
+    def _threads_path(self, thread_id: str | None = None) -> str:
+        """The threads route for the active backend mode (client-supplied user_id in Lesson 2)."""
+        base = f"/threads/{self.lesson2_user_id}" if self.lesson2_user_id is not None else "/threads"
+        return f"{base}/{thread_id}" if thread_id is not None else base
+
     def list_threads(self) -> list[ThreadSummary]:
         """The farmer's conversations, the most recently used first."""
-        if self.lesson2_user_id is not None:
-            return []  # The Session 2 backend has no saved-conversation endpoints.
-        return read(list[ThreadSummary], self._call("GET", "/threads"))
+        return read(list[ThreadSummary], self._call("GET", self._threads_path()))
 
     def get_thread(self, thread_id: str) -> Thread:
         """One conversation with every turn and its evidence."""
-        if self.lesson2_user_id is not None:
-            raise ConversationNotFound("Lesson 2 conversations cannot be reopened. Start a new one.")
-        return read(Thread, self._call("GET", f"/threads/{thread_id}"))
+        return read(Thread, self._call("GET", self._threads_path(thread_id)))
 
     def delete_thread(self, thread_id: str) -> None:
-        """Deletes one conversation."""
-        if self.lesson2_user_id is not None:
-            raise BackendUnavailable("The Lesson 2 backend does not support deleting conversations.")
-        self._call("DELETE", f"/threads/{thread_id}")
+        """Deletes one conversation without touching the farmer's saved facts."""
+        self._call("DELETE", self._threads_path(thread_id))
 
     def _call(self, method: str, path: str, **kwargs) -> Any:
         """Makes one request and returns its JSON body, or None for an empty one.

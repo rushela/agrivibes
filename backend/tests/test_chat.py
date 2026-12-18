@@ -40,6 +40,7 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
     models = {name: ScriptedChatModel(replies=list(replies.get(name, []))) for name in names}
     fieldsat = asyncio.run(load_fake_fieldsat())
     specialist_guards = specialist_guardrails(settings) if settings else []
+    store = InMemoryStore()
     agent = build_orchestrator(
         models["orchestrator"],
         fieldsat,
@@ -48,10 +49,10 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
         build_fieldoracle_agent(models["knowledge"], vector_store),
         build_advisory_agent(models["advisory"], advisory_guardrails(settings) if settings else []),
         checkpointer=InMemorySaver(),
-        store=InMemoryStore(),
+        store=store,
         guardrails=orchestrator_guardrails(settings, moderate) if settings else [],
     )
-    service = ChatService(agent)
+    service = ChatService(agent, store=store)
     app.dependency_overrides[get_chat_service] = lambda: service
     return agent, models
 
@@ -210,21 +211,24 @@ def test_a_new_message_clears_findings_but_keeps_requirements(client, vector_sto
 
 
 def test_the_farm_is_remembered_in_a_new_conversation(client, vector_store):
-    replies = dict(FIELD_STATE)
-    replies["orchestrator"] = FIELD_STATE["orchestrator"] + [
-        AIMessage(content="Hello again."),
-        AIMessage(content="Hello."),
-    ]
-    _, models = use_orchestrator(vector_store, **replies)
+    _, models = use_orchestrator(
+        vector_store,
+        orchestrator=[
+            calls(("save_farm_facts", {"field_id": MINNERIYA, "variety": "Bg 300", "sowing_date": "10 October"})),
+            AIMessage(content="Noted."),
+            AIMessage(content="Hello again."),
+            AIMessage(content="Hello."),
+        ],
+    )
 
-    chat(client, "Is my Minneriya field stressed?", user_id="farmer-001")
+    chat(client, "I grow Bg 300 on my Minneriya field, sown on 10 October.", user_id="farmer-001")
     chat(client, "Hi", user_id="farmer-001")  # a new thread, same farmer
     chat(client, "Hi", user_id="farmer-002")  # a new thread, another farmer
 
     same_farmer = models["orchestrator"].received[-2][0].text  # the system prompt of each call
     other_farmer = models["orchestrator"].received[-1][0].text
-    assert f"This farmer's saved field is {MINNERIYA} (paddy)" in same_farmer
-    assert "This farmer's saved field" not in other_farmer
+    assert f"field: {MINNERIYA}, variety: Bg 300, sowing date: 10 October" in same_farmer
+    assert "What this farmer told us earlier" not in other_farmer
 
 
 # The Advisory Agent
@@ -268,3 +272,34 @@ def test_a_decision_ends_with_the_advisory_agent(client, vector_store):
     assert "weather:\n46 mm of rain expected in 48 hours.\nData: {" in sent
     assert '"heavy_rain_expected": true' in sent
     assert f"knowledge:\nDo not spray before rain. [{passage}]" in sent
+
+
+# Memory requests
+
+
+def test_the_farmer_can_ask_what_is_remembered(client, vector_store):
+    agent, models = use_orchestrator(
+        vector_store,
+        orchestrator=[calls(("show_my_memory", {})), AIMessage(content="I remember your Minneriya field.")],
+    )
+    asyncio.run(agent.store.aput(("farmers", "farmer-101"), "farm", {"field_id": MINNERIYA, "crop": "paddy"}))
+
+    body = chat(client, "What do you remember about me?", user_id="farmer-101")
+
+    assert body["tools_called"] == ["show_my_memory"]
+    reply = models["orchestrator"].received[-1][-1].text
+    assert reply == f"Saved about this farmer: field: {MINNERIYA}, crop: paddy."
+
+
+def test_forget_deletes_only_this_farmers_memory(client, vector_store):
+    agent, _ = use_orchestrator(
+        vector_store, orchestrator=[calls(("forget_my_memory", {})), AIMessage(content="Forgotten.")]
+    )
+    for user in ("farmer-101", "farmer-102"):
+        asyncio.run(agent.store.aput(("farmers", user), "farm", {"field_id": MINNERIYA, "crop": "paddy"}))
+
+    body = chat(client, "Forget everything about me", user_id="farmer-101")
+
+    assert body["tools_called"] == ["forget_my_memory"]
+    assert agent.store.get(("farmers", "farmer-101"), "farm") is None
+    assert agent.store.get(("farmers", "farmer-102"), "farm") is not None

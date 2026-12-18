@@ -1,11 +1,14 @@
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
-from agrivibe.api import ask, chat, feedback, knowledge
+from agrivibe.api import ask, chat, feedback, knowledge, memory, threads
 from agrivibe.core.mcp import load_fieldsat
+from agrivibe.db.postgres import postgres_persistence
 from agrivibe.dependencies import build_chat_service, get_settings
 
 # Print our own INFO lines, such as how long each rerank took. Libraries stay at WARNING.
@@ -24,8 +27,18 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     fieldsat = await load_fieldsat(settings.fieldsat_url)
     print("FieldSat tools:", ", ".join(tool.name for tool in fieldsat.tools))
-    app.state.chat_service = build_chat_service(settings, fieldsat)
-    yield
+
+    async with AsyncExitStack() as stack:
+        if settings.database_url:
+            store, checkpointer = await stack.enter_async_context(postgres_persistence(settings.database_url))
+            print("Memory store: PostgreSQL (store + checkpointer)")
+        else:
+            store, checkpointer = InMemoryStore(), InMemorySaver()
+            print("Memory store: in-memory (DATABASE_URL not set)")
+        app.state.store = store  # DELETE /memory uses these two
+        app.state.checkpointer = checkpointer
+        app.state.chat_service = build_chat_service(settings, fieldsat, store=store, checkpointer=checkpointer)
+        yield
 
 
 app = FastAPI(
@@ -46,6 +59,8 @@ app.include_router(knowledge.router)
 app.include_router(ask.router)
 app.include_router(chat.router)
 app.include_router(feedback.router)
+app.include_router(memory.router)
+app.include_router(threads.router)
 
 
 @app.get("/health", tags=["system"])

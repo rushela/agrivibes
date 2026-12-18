@@ -5,7 +5,8 @@
 - State (`AgriVibeState`): one conversation, saved per thread_id by the checkpointer.
   `messages` belong to the orchestrator alone. `requirements` and `findings` are the shared
   workflow state: specialist tools read the requirements and write their findings.
-- Store: what outlives a conversation. Each farmer's field, under ("farmers", user_id).
+- Store: what outlives a conversation. The facts a farmer stated (field, variety, sowing date), under
+  ("farmers", user_id).
 """
 
 from dataclasses import dataclass
@@ -51,25 +52,70 @@ def merge_findings(current: dict[str, Finding], update: dict[str, Finding]) -> d
     return current | update
 
 
+def merge_memory_update(current: list[dict] | None, update: list[dict] | None) -> list[dict] | None:
+    """Collects what save_farm_facts changed during one turn.
+
+    The tool may run more than once in a turn, so its changes are appended instead of the last call
+    replacing the first. None clears them: the service sends one with every new message.
+    """
+    if update is None:
+        return None
+    return (current or []) + update
+
+
 class AgriVibeState(AgentState):
     """The orchestrator's state: its messages, plus the shared workflow state."""
 
     requirements: NotRequired[Requirements]
     findings: Annotated[dict[str, Finding], merge_findings]
+    # What save_farm_facts changed this turn (a change per fact); reset every turn.
+    memory_update: NotRequired[Annotated[list[dict] | None, merge_memory_update]]
+
+
+def format_memory_update_note(changes: list[dict] | None) -> str:
+    """Writes the note that tells the farmer what was saved or changed in their memory.
+
+    Args:
+        changes: The `memory_update` list: {"fact": "field" | "variety" | "sowing_date", "old": ..., "new": ...}.
+            A change whose `new` is None cleared a fact.
+
+    Returns:
+        For example "Saved: variety Bg 300. Updated: field SL-PADDY-MINNERIYA → SL-PADDY-KALA-WEWA. Cleared:
+        variety Bg 300 (they belonged to the old field)." Empty when nothing changed.
+    """
+    parts = []
+    cleared = []
+    for change in changes or []:
+        fact = change["fact"].replace("_", " ")
+        if change["new"] is None:
+            cleared.append(f"{fact} {change['old']}")
+        elif change["old"] is None:
+            parts.append(f"Saved: {fact} {change['new']}.")
+        else:
+            parts.append(f"Updated: {fact} {change['old']} → {change['new']}.")
+    if cleared:
+        parts.append(f"Cleared: {', '.join(cleared)} (they belonged to the old field).")
+    return " ".join(parts)
 
 
 @dynamic_prompt
-def remember_the_farm(request: ModelRequest[FarmerContext]) -> str:
-    """Adds the farmer's saved field, from the store, to the orchestrator's system prompt.
+async def remember_the_farm(request: ModelRequest[FarmerContext]) -> str:
+    """Adds the facts the farmer told us earlier, from the store, to the orchestrator's system prompt.
 
-    This runs before every model call, so a new conversation already knows the field the
-    farmer talked about last time.
+    This runs before every model call, so a new conversation already knows the farmer's field,
+    variety and sowing date.
     """
     prompt = request.system_prompt or ""
     store = request.runtime.store
     # Without a store (the orchestrator was built without one) there is nothing to remember.
-    saved = store.get(("farmers", request.runtime.context.user_id), "farm") if store else None
+    saved = await store.aget(("farmers", request.runtime.context.user_id), "farm") if store else None
     if saved is None:
         return prompt
-    farm = saved.value
-    return prompt + f"\n\nThis farmer's saved field is {farm['field_id']} ({farm['crop']}). Use it when they do not name a field."
+    labels = {"field_id": "field", "variety": "variety", "sowing_date": "sowing date"}
+    facts = [f"{label}: {saved.value[key]}" for key, label in labels.items() if saved.value.get(key)]
+    if not facts:
+        return prompt
+    return (
+        prompt + f"\n\nWhat this farmer told us earlier: {', '.join(facts)}. Use these when they do not name them. "
+        "If you need a field, variety or sowing date that is not saved, ask the farmer. Do not guess."
+    )

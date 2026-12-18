@@ -55,17 +55,20 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
 
     with gr.Sidebar(width=280, elem_classes="app-sidebar"):
         gr.Markdown("### AgriVibe")
-        new = gr.Button("New chat", variant="primary", size="sm")
-        threads = gr.Radio(
-            label="Conversations", choices=[], container=False, elem_classes="app-threads",
-            visible=settings.BACKEND_MODE != "lesson2",
-        )
-        delete = gr.Button("Delete conversation", variant="stop", size="sm", visible=settings.BACKEND_MODE != "lesson2")
         gr.Markdown(
-            "Lesson 2: chat history stays in this page until you reload. Backend memory is lost on task replacement.",
+            "Your conversations and saved farm details (field, variety, sowing date) are remembered across "
+            "restarts. Ask 'What do you remember about me?' or say 'Forget everything about me.'",
             visible=settings.BACKEND_MODE == "lesson2",
+            elem_classes="app-sidebar-note",
         )
-        gr.Markdown(page.farmer(settings.FARMER_NAME, settings.FARMER_ID), elem_classes="app-farmer")
+        new = gr.Button("New chat", variant="primary", size="sm")
+        with gr.Column(scale=1, min_width=0, elem_classes="app-threads-scroll"):
+            threads = gr.Radio(
+                label="Conversations", choices=[], container=False, elem_classes="app-threads",
+            )
+        with gr.Column(scale=0, min_width=0, elem_classes="app-sidebar-footer"):
+            delete = gr.Button("Delete conversation", variant="stop", size="sm")
+            gr.Markdown(page.farmer(settings.FARMER_NAME, settings.FARMER_ID), elem_classes="app-farmer")
 
     with gr.Column(scale=1, elem_classes="app-main"):  # the chat column, centred at a readable width
         top = gr.Markdown(page.header(None, None, None), elem_classes="app-header")
@@ -115,7 +118,7 @@ with gr.Blocks(title="AgriVibe", fill_height=True) as demo:
         conversations.delete_thread,
         thread_id,
         conversation,
-        js="(id) => (id && confirm('Delete this conversation and its evidence?')) ? id : null",
+        js="(id) => (id && confirm('Delete this conversation? Your saved farm details will be kept.')) ? id : null",
         **quiet,
     )
 

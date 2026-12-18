@@ -6,6 +6,23 @@ services:
     env_file: .env
     restart: unless-stopped
 
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agrivibe}
+      POSTGRES_USER: ${POSTGRES_USER:-agrivibe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"   # only for running the backend outside Docker; remove on AWS
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-agrivibe} -d ${POSTGRES_DB:-agrivibe}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     build: ./backend
     env_file: .env
@@ -29,3 +46,6 @@ services:
     ports:
       - "${FRONTEND_PORT:-7860}:7860"
     restart: unless-stopped
+
+volumes:
+  postgres_data:

@@ -21,8 +21,6 @@ def header_for(turns: list[Turn], online: bool | None = True) -> str:
 
 def thread_list(selected: str | None):
     """The sidebar's conversations, freshly loaded, with one selected. Unchanged if the backend is down."""
-    if settings.BACKEND_MODE == "lesson2":
-        return gr.Radio(choices=[], value=None, visible=False)
     try:
         return gr.Radio(choices=page.thread_choices(client.agrivibe.list_threads()), value=selected)
     except BackendUnavailable:
@@ -70,8 +68,12 @@ def open_thread(thread_id: str | None):
         return fresh()
 
 
-def delete_thread(thread_id: str | None):
-    """Deletes the open conversation, after the browser asked the farmer to confirm."""
+def delete_thread(thread_id: str | None, active_thread_id: str | None = None):
+    """Deletes one conversation, after the browser asked the farmer to confirm.
+
+    Clears the chat when the deleted conversation is the active one; keeps the active
+    conversation open when a different conversation is deleted.
+    """
     if not thread_id:
         return (gr.skip(),) * 5
     try:
@@ -82,4 +84,6 @@ def delete_thread(thread_id: str | None):
         gr.Warning(str(error))
         return (gr.skip(),) * 5
     gr.Info("Conversation deleted.")
+    if active_thread_id and active_thread_id != thread_id:
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip(), thread_list(active_thread_id)
     return fresh()
