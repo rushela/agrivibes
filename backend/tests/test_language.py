@@ -3,7 +3,14 @@
 import asyncio
 
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 
+from agrivibe.agents.advisory import build_advisory_agent
+from agrivibe.agents.farm_context import build_farm_context_agent
+from agrivibe.agents.fieldoracle import build_fieldoracle_agent
+from agrivibe.agents.orchestrator import build_orchestrator
+from agrivibe.agents.weather import build_weather_agent
 from agrivibe.core.language import (
     FALLBACK_NOTE,
     LanguageLayer,
@@ -15,7 +22,10 @@ from agrivibe.core.language import (
     restore_protected_tokens,
     verify_numbers_and_fields,
 )
-from tests.fakes import ScriptedChatModel
+from agrivibe.dependencies import get_chat_service
+from agrivibe.main import app
+from agrivibe.service.chatting import ChatService
+from tests.fakes import ScriptedChatModel, load_fake_fieldsat
 
 
 def test_detect_language_sinhala_mixed_and_unsure():
@@ -137,3 +147,114 @@ def test_translate_from_english_retry_succeeds():
     assert verified is True
     assert model.calls == 2
     assert answer == "SL-PADDY-MINNERIYA හි 20 mm වැසි ඇත."
+
+
+def _build_chat_with_language(vector_store, translator_replies, **agent_replies):
+    names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory"]
+    models = {name: ScriptedChatModel(replies=list(agent_replies.get(name, []))) for name in names}
+    translator_model = ScriptedChatModel(replies=list(translator_replies))
+    fieldsat = asyncio.run(load_fake_fieldsat())
+    store = InMemoryStore()
+    agent = build_orchestrator(
+        models["orchestrator"],
+        fieldsat,
+        build_weather_agent(models["weather"], fieldsat),
+        build_farm_context_agent(models["farm_context"], fieldsat),
+        build_fieldoracle_agent(models["knowledge"], vector_store),
+        build_advisory_agent(models["advisory"]),
+        checkpointer=InMemorySaver(),
+        store=store,
+    )
+    service = ChatService(agent, store=store, language_layer=LanguageLayer(translator_model))
+    app.dependency_overrides[get_chat_service] = lambda: service
+    return models, translator_model, store
+
+
+def _tool_call(name: str, args: dict):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"{name}-0"}])
+
+
+def test_chat_round_trip_sinhala_mixed_and_case1_memory(client, vector_store):
+    sinhala_input = "Minneriya field එකට Bg 300 වැපිරුවේ 2026-03-15. Top-dressing යොදන්නද?"
+    models, translator_model, store = _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            # 1. Input translation to English (protected tokens remain masked)
+            AIMessage(content="__TOKEN_0__ sown __TOKEN_1__ on Minneriya field. Should I apply top-dressing?"),
+            # 2. Output translation back to Sinhala (memory note + answer; tokens + 20 mm preserved)
+            AIMessage(
+                content=(
+                    "සුරකින ලදී: ප්‍රභේදය __TOKEN_0__, වැපිරූ දිනය __TOKEN_1__.\n\n"
+                    "රැඳී සිටින්න: 20 mm වැසි ඇත."
+                )
+            ),
+        ],
+        orchestrator=[
+            _tool_call("save_farm_facts", {"variety": "Bg 300", "sowing_date": "2026-03-15"}),
+            AIMessage(content="Wait: 20 mm of rain is expected."),
+        ],
+    )
+
+    resp = client.post("/chat", json={"message": sinhala_input, "user_id": "farmer-si-1"})
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["language"] == "si"
+    assert body["message"] == sinhala_input
+    assert "Bg 300" in body["answer"]
+    assert "2026-03-15" in body["answer"]
+    assert "20 mm" in body["answer"]
+    # Orchestrator received English translated message, not raw Sinhala
+    assert "Should I apply top-dressing?" in models["orchestrator"].received[0][-1].content
+    assert translator_model.calls == 2
+
+    # Case 1 long-term memory saved exact values without Sinhala corruption
+    saved = asyncio.run(store.aget(("farmers", "farmer-si-1"), "farm"))
+    assert saved is not None
+    assert saved.value["variety"] == "Bg 300"
+    assert saved.value["sowing_date"] == "2026-03-15"
+
+    # Case 1 thread index kept the original Sinhala message as title
+    thread_item = asyncio.run(store.aget(("threads", "farmer-si-1"), body["thread_id"]))
+    assert thread_item is not None
+    assert thread_item.value["title"].startswith("Minneriya field")
+
+
+def test_chat_english_skips_translator_and_returns_en(client, vector_store):
+    _, translator_model, _ = _build_chat_with_language(
+        vector_store,
+        translator_replies=[],
+        orchestrator=[AIMessage(content="All clear on SL-PADDY-MINNERIYA.")],
+    )
+
+    resp = client.post("/chat", json={"message": "Is SL-PADDY-MINNERIYA ok?", "user_id": "farmer-en-1"})
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["language"] == "en"
+    assert body["answer"] == "All clear on SL-PADDY-MINNERIYA."
+    assert translator_model.calls == 0
+
+
+def test_chat_number_mismatch_returns_english_with_note(client, vector_store):
+    _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="Should I apply top-dressing on __TOKEN_0__?"),
+            # Both output translation attempts alter 20 mm -> 25 mm
+            AIMessage(content="__TOKEN_0__ හි 25 mm වැසි ඇත."),
+            AIMessage(content="__TOKEN_0__ හි 25 mm වැසි ඇත."),
+        ],
+        orchestrator=[AIMessage(content="Wait: 20 mm of rain expected on SL-PADDY-MINNERIYA.")],
+    )
+
+    resp = client.post(
+        "/chat",
+        json={"message": "SL-PADDY-MINNERIYA හි මතුපිට පොහොර යොදන්නද?", "user_id": "farmer-si-2"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["language"] == "si"
+    assert body["answer"].startswith(FALLBACK_NOTE)
+    assert "20 mm of rain expected on SL-PADDY-MINNERIYA" in body["answer"]

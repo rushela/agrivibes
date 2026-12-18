@@ -6,6 +6,7 @@ from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext, format_memory_update_note
 from agrivibe.core.guardrails import start_recording
+from agrivibe.core.language import LanguageLayer
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
@@ -35,6 +36,7 @@ class ChatService:
         observability: Observability | None = None,
         tags: list[str] | None = None,
         store: BaseStore | None = None,
+        language_layer: LanguageLayer | None = None,
     ):
         """Initializes the service.
 
@@ -44,12 +46,14 @@ class ChatService:
             observability: Langfuse, one trace per turn with a known id (Lesson 3). Takes precedence over `tracer`.
             tags: Tags for every trace, for example ["guardrails:on"].
             store: The long-term store, to index each farmer's threads under ("threads", user_id). None skips it.
+            language_layer: Optional Sinhala/English translation & verification layer (Case 7).
         """
         self.orchestrator = orchestrator
         self.tracer = tracer
         self.observability = observability
         self.tags = tags or []
         self.store = store
+        self.language_layer = language_layer
 
     async def chat(self, message: str, user_id: str, thread_id: str | None = None) -> ChatResponse:
         """Sends one message to the orchestrator and returns its reply.
@@ -69,11 +73,19 @@ class ChatService:
             trace_id, tracer = self.observability.new_trace()
         if self.store is not None:
             await record_thread(self.store, user_id, thread_id, message)
+
+        language = self.language_layer.detect(message) if self.language_layer is not None else "en"
+        agent_message = (
+            await self.language_layer.translate_to_english(message, language)
+            if self.language_layer is not None and language != "en"
+            else message
+        )
+
         events = start_recording()  # guardrails and tool errors append here during the run
         result = await self.orchestrator.ainvoke(
             # The empty findings clear the last question's evidence (see merge_findings). The memory update
             # is reset too, so only this turn's changes are reported.
-            {"messages": [{"role": "user", "content": message}], "findings": {}, "memory_update": None},
+            {"messages": [{"role": "user", "content": agent_message}], "findings": {}, "memory_update": None},
             run_config("chat", thread_id, tracer, user_id, self.tags),
             context=FarmerContext(user_id=user_id),
         )
@@ -81,15 +93,22 @@ class ChatService:
             self.observability.record_events(trace_id, events)
         # The note is added here, not by the model, so the farmer always hears what was saved or changed.
         note = format_memory_update_note(result.get("memory_update"))
-        answer = result["messages"][-1].text
+        english_answer = result["messages"][-1].text
+        combined_english = f"{note}\n\n{english_answer}" if note else english_answer
+        final_answer = (
+            (await self.language_layer.translate_from_english(combined_english, language))[0]
+            if self.language_layer is not None and language != "en"
+            else combined_english
+        )
         return ChatResponse(
             message=message,
             user_id=user_id,
             thread_id=thread_id,
-            answer=f"{note}\n\n{answer}" if note else answer,
+            answer=final_answer,
             tools_called=tools_called(current_turn(result["messages"])),
             requirements=result.get("requirements"),
             findings=result.get("findings") or {},
             trace_id=trace_id,
             guardrails=sorted({name for name, _ in events}),
+            language=language,
         )

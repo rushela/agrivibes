@@ -57,6 +57,10 @@ class ChatResponse(BaseModel):
         default_factory=list,
         description="Guardrails that fired on this turn, and tool_error when a tool failed (Lesson 3).",
     )
+    language: str = Field(
+        default="en",
+        description="Detected language ISO code for the farmer's message ('en' or 'si').",
+    )
 
 
 class FeedbackRequest(BaseModel):
