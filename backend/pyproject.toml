@@ -32,6 +32,7 @@ entrypoint = "agrivibe.main:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["postgres: needs a PostgreSQL database (set TEST_DATABASE_URL)"]
 
 [tool.ruff]
 line-length = 120

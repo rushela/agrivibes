@@ -12,6 +12,7 @@ import re
 
 from langchain.messages import HumanMessage, ToolMessage
 from langchain.tools import BaseTool, ToolRuntime, tool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from agrivibe.agents.fieldsat import FieldContext
@@ -214,13 +215,26 @@ async def show_my_memory(runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> 
     return "Saved about this farmer: " + ", ".join(facts) + "."
 
 
-@tool
-async def forget_my_memory(runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
-    """Delete everything saved about the farmer. Call it only when they explicitly ask you to forget their data."""
-    if runtime.store is None:
-        return "Nothing is saved about this farmer."
-    deleted = await delete_farmer_memory(runtime.store, runtime.context.user_id)
-    return f"Done. Everything saved about this farmer was deleted ({deleted} item(s))."
+def make_forget_my_memory(checkpointer: BaseCheckpointSaver | None) -> BaseTool:
+    """Builds forget_my_memory, which needs the checkpointer to delete the farmer's other threads.
+
+    Args:
+        checkpointer: The orchestrator's checkpointer, or None when it has none.
+
+    Returns:
+        The forget_my_memory tool.
+    """
+
+    @tool
+    async def forget_my_memory(runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
+        """Delete everything saved about the farmer. Call it only when they explicitly ask you to forget their data."""
+        if runtime.store is None:
+            return "Nothing is saved about this farmer."
+        thread_id = runtime.config.get("configurable", {}).get("thread_id")  # this conversation is kept
+        deleted = await delete_farmer_memory(runtime.store, runtime.context.user_id, checkpointer, thread_id)
+        return f"Done. Everything saved about this farmer was deleted ({deleted} fact(s)), and their other chats."
+
+    return forget_my_memory
 
 
 def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, advisory_agent) -> list[BaseTool]:

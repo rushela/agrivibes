@@ -9,6 +9,7 @@ from functools import lru_cache
 from fastapi import HTTPException, Request, status
 from langchain_pinecone import PineconeVectorStore
 from langfuse.langchain import CallbackHandler
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
@@ -97,7 +98,12 @@ def get_answer_service() -> AnswerService:
     return AnswerService(rag_agent, get_tracer())
 
 
-def build_chat_service(settings: Settings, fieldsat: FieldSat, store: BaseStore | None = None) -> ChatService:
+def build_chat_service(
+    settings: Settings,
+    fieldsat: FieldSat,
+    store: BaseStore | None = None,
+    checkpointer: BaseCheckpointSaver | None = None,
+) -> ChatService:
     """Builds the specialists and the orchestrator that calls them.
 
     Called once, from the lifespan in main.py: the FieldSat tools are only known after
@@ -107,10 +113,13 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, store: BaseStore 
         settings: Application settings.
         fieldsat: The tools and instructions loaded from the FieldSat MCP server.
         store: The long-term memory store, shared by every thread. In-memory when None.
+        checkpointer: Saves each thread's state. In-memory when None, so threads reset on restart.
 
     Returns:
         The service behind POST /chat.
     """
+    store = store if store is not None else InMemoryStore()
+    checkpointer = checkpointer if checkpointer is not None else InMemorySaver()
     model = create_chat_model(settings)
     # Lesson 3: the guardrails each agent needs (core/guardrails.py). GUARDRAILS=false leaves only the error counter.
     specialist_guards = specialist_guardrails(settings)
@@ -129,8 +138,8 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, store: BaseStore 
     advisory_agent = build_advisory_agent(
         model, [*advisory_guardrails(settings), *prompt_tracing(settings, "agrivibe-advisory", ADVISORY_PROMPT)]
     )
-    # The checkpointer lives in process memory, so threads reset when the app restarts. The store does not
-    # reset: with DATABASE_URL it is PostgreSQL (see main.py).
+    # With DATABASE_URL the store and the checkpointer are PostgreSQL (see main.py), so memory and threads survive a
+    # restart. Without it both live in process memory and reset when the app restarts.
     orchestrator = build_orchestrator(
         model,
         fieldsat,
@@ -138,8 +147,8 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, store: BaseStore 
         farm_context_agent,
         knowledge_agent,
         advisory_agent,
-        checkpointer=InMemorySaver(),
-        store=store if store is not None else InMemoryStore(),
+        checkpointer=checkpointer,
+        store=store,
         guardrails=[*orchestrator_guardrails(
             settings,
             openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)
@@ -147,7 +156,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat, store: BaseStore 
         ), *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
     )
     tags = [f"guardrails:{'on' if settings.guardrails else 'off'}"]
-    return ChatService(orchestrator, observability=get_observability(), tags=tags)
+    return ChatService(orchestrator, observability=get_observability(), tags=tags, store=store)
 
 
 def get_chat_service(request: Request) -> ChatService:

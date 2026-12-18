@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, BaseMessage
+from langgraph.store.base import BaseStore
 
 from agrivibe.agents.orchestrator.memory import FarmerContext, format_memory_update_note
 from agrivibe.core.guardrails import start_recording
@@ -32,6 +33,7 @@ class ChatService:
         tracer: BaseCallbackHandler | None = None,
         observability: Observability | None = None,
         tags: list[str] | None = None,
+        store: BaseStore | None = None,
     ):
         """Initializes the service.
 
@@ -40,11 +42,13 @@ class ChatService:
             tracer: A callback handler to trace with, or None. Tests pass a recording one.
             observability: Langfuse, one trace per turn with a known id (Lesson 3). Takes precedence over `tracer`.
             tags: Tags for every trace, for example ["guardrails:on"].
+            store: The long-term store, to index each farmer's threads under ("threads", user_id). None skips it.
         """
         self.orchestrator = orchestrator
         self.tracer = tracer
         self.observability = observability
         self.tags = tags or []
+        self.store = store
 
     async def chat(self, message: str, user_id: str, thread_id: str | None = None) -> ChatResponse:
         """Sends one message to the orchestrator and returns its reply.
@@ -62,6 +66,8 @@ class ChatService:
         trace_id, tracer = None, self.tracer
         if self.observability is not None:
             trace_id, tracer = self.observability.new_trace()
+        if self.store is not None:
+            await self.store.aput(("threads", user_id), thread_id, {})  # user_id -> thread_ids, for DELETE /memory
         events = start_recording()  # guardrails and tool errors append here during the run
         result = await self.orchestrator.ainvoke(
             # The empty findings clear the last question's evidence (see merge_findings). The memory update

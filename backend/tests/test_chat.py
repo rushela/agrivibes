@@ -40,6 +40,7 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
     models = {name: ScriptedChatModel(replies=list(replies.get(name, []))) for name in names}
     fieldsat = asyncio.run(load_fake_fieldsat())
     specialist_guards = specialist_guardrails(settings) if settings else []
+    store = InMemoryStore()
     agent = build_orchestrator(
         models["orchestrator"],
         fieldsat,
@@ -48,10 +49,10 @@ def use_orchestrator(vector_store, settings=None, moderate=None, **replies):
         build_fieldoracle_agent(models["knowledge"], vector_store),
         build_advisory_agent(models["advisory"], advisory_guardrails(settings) if settings else []),
         checkpointer=InMemorySaver(),
-        store=InMemoryStore(),
+        store=store,
         guardrails=orchestrator_guardrails(settings, moderate) if settings else [],
     )
-    service = ChatService(agent)
+    service = ChatService(agent, store=store)
     app.dependency_overrides[get_chat_service] = lambda: service
     return agent, models
 

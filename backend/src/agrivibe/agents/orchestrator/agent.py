@@ -6,7 +6,7 @@ from langgraph.types import Checkpointer
 from agrivibe.agents.orchestrator.memory import AgriVibeState, FarmerContext, remember_the_farm
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT
 from agrivibe.agents.orchestrator.tools import (
-    forget_my_memory,
+    make_forget_my_memory,
     make_save_farm_facts,
     make_specialist_tools,
     save_requirements,
@@ -52,7 +52,7 @@ def build_orchestrator(
         save_requirements,
         make_save_farm_facts(*pick_tools(fieldsat.tools, "list_fields")),
         show_my_memory,
-        forget_my_memory,
+        make_forget_my_memory(checkpointer),
         *make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, advisory_agent),
     ]
     return create_agent(
