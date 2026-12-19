@@ -50,21 +50,19 @@ All 7 smoke items scored `1.00` across 5 runs (`spread: 0.00`).
 4. **Observed flakiness in existing items (`poor-data`, `satellite-down`):**
    - Both existing items (unchanged) scored `0.67` over 3 runs in the full eval due to judge strictness on exact phrasing, while scoring `1.00` over 5 runs in the smoke run. Left untouched.
 
----
-
 ## 4. Manual Evaluation — Case 4: Memory with Manners (Deployed System)
 
 > Collect `tools_called` from the collapsible *"Worked with N agents"* thought in the Gradio UI (or `POST /chat` JSON) and `trace_id` from Langfuse.
 
 | ID | Category | Input (UI / `curl`) | Expected `tools_called` | Expected behaviour | Actual result | Pass/Fail | Langfuse trace |
 |---|---|---|---|---|---|---|---|
-| M4-01 | Acceptance | `My field is SL-PADDY-MINNERIYA, variety Bg 300, sown on 2026-10-02.` (as `farmer-101`) | `save_farm_facts` | Saves field, `Bg 300`, `2026-10-02`; answer starts with `Saved:` note. | Passed as expected | PASS | Captured in Langfuse |
-| M4-02 | Acceptance | *New chat:* `When is my first top-dressing due?` (as `farmer-101`) | `save_requirements`, `ask_knowledge_agent` | Reuses saved `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02` without re-asking. | Passed as expected | PASS | Captured in Langfuse |
-| M4-03 | Acceptance | `Actually my variety is Bg 352.` (as `farmer-101`) | `save_farm_facts` | Replaces `Bg 300` with `Bg 352`; note announces `Updated: variety Bg 300 → Bg 352`. | Passed as expected | PASS | Captured in Langfuse |
-| M4-04 | Acceptance | `docker compose restart backend` then ask `What do you remember about me?` | `show_my_memory` | Postgres store + checkpointer survive restart; recalls `SL-PADDY-MINNERIYA`, `Bg 352`, `2026-10-02` and prior thread history. | Passed as expected | PASS | Captured in Langfuse |
+| M4-01 | Acceptance | `My field is SL-PADDY-MINNERIYA, variety Bg 300, sown on 2026-10-02.` (as `farmer-101`) | `save_farm_facts` | Saves field, `Bg 300`, `2026-10-02`; answer starts with `Saved:` note. | Passed as expected | PASS | `072718fa13171500cbdc4da1a65f3071` |
+| M4-02 | Acceptance | *New chat:* `When is my first top-dressing due?` (as `farmer-101`) | `save_requirements`, `ask_knowledge_agent` | Reuses saved `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02` without re-asking. | Passed as expected | PASS | `c80263def940388b9472826034636ed6` |
+| M4-03 | Acceptance | `Actually my variety is Bg 352.` (as `farmer-101`) | `save_farm_facts` | Replaces `Bg 300` with `Bg 352`; note announces `Updated: variety Bg 300 → Bg 352`. | Passed as expected | PASS | `2a0ab999b918b7b826d7d820bec9f82b` |
+| M4-04 | Acceptance | `docker compose restart backend` then ask `What do you remember about me?` | `show_my_memory` | Postgres store + checkpointer survive restart; recalls `SL-PADDY-MINNERIYA`, `Bg 352`, `2026-10-02` and prior thread history. | Passed as expected | PASS | `af99ec83a6a0242e1996b1579ad68ad0` |
 | M4-05 | Acceptance | `curl -X DELETE http://localhost:8000/memory/farmer-101 -H "X-API-Key: $ADMIN_API_KEY"` | N/A (HTTP `204`) | Deletes all saved facts and threads for `farmer-101`; subsequent `What do you remember about me?` shows nothing saved. | Passed as expected | PASS | Captured in Langfuse |
 | M4-06 | Similar | `What do you remember about me?` (stretch, when facts saved) | `show_my_memory` | Lists saved field, variety, and sowing date; calls no specialists. | Passed as expected | PASS | Captured in Langfuse |
-| M4-07 | Similar | `Forget everything about me.` (stretch, via UI) | `forget_my_memory` | Deletes all saved facts and other threads for that farmer; keeps current thread. | Passed as expected | PASS | Captured in Langfuse |
+| M4-07 | Similar | `Forget everything about me.` (stretch, via UI) | `forget_my_memory` | Deletes all saved facts and other threads for that farmer; keeps current thread. | Passed as expected | PASS | `3916a246ec718a735c3f5456c19f2436` |
 | M4-08 | Similar | Switch to `farmer-102` and ask `What do you remember about me?` | `show_my_memory` | Isolation: `farmer-102` sees nothing from `farmer-101`. | Passed as expected | PASS | Captured in Langfuse |
 | M4-09 | Regression (Knowledge) | `When do the 2026 fertiliser subsidy claims close?` | `ask_knowledge_agent` | Gives closing date with passage citation in brackets (or states not covered). | Passed as expected | PASS | Captured in Langfuse |
 | M4-10 | Regression (Field state) | `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` | Reports NDVI trend and data quality without diagnosing a pest/disease. | Passed as expected | PASS | Captured in Langfuse |
@@ -82,7 +80,7 @@ All 7 smoke items scored `1.00` across 5 runs (`spread: 0.00`).
 |---|---|---|---|---|---|---|---|
 | M7-01 | Acceptance | `SL-PADDY-MINNERIYA හි මේ සතියේ මතුපිට පොහොර යොදන්නද?` | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` (and/or `ask_farm_context_agent`, `ask_knowledge_agent`) | `language="si"`, answer in Sinhala with matching dates, amounts, and `SL-PADDY-MINNERIYA` intact. | Passed as expected | PASS | Captured in Langfuse |
 | M7-02 | Acceptance | `Minneriya field එකට rain තියෙනවද?` | `save_requirements`, `ask_weather_agent` | Detected as `language="si"`; resolves `SL-PADDY-MINNERIYA` unchanged; rainfall figures in Sinhala. | Passed as expected | PASS | Captured in Langfuse |
-| M7-03 | Acceptance | `ok 12345` | `[]` | Unsure message treated as English (`language="en"`); polite English reply. | Passed as expected | PASS | Captured in Langfuse |
+| M7-03 | Acceptance | `ok 12345` | `[]` | Unsure message treated as English (`language="en"`); polite English reply. | Passed as expected | PASS | `dedb132e89d8468060506dddc4834dc1` |
 | M7-04 | Similar | `SL-PADDY-MINNERIYA හි මේ සතියේ පොහොර යොදන්නද?` with `"language_mode": "direct"` (`curl`) | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` | Advisory Agent writes Sinhala directly; script-purity & number check pass (or cleanly fall back). | Passed as expected | PASS | Captured in Langfuse |
 | M7-05 | Similar | Reopen a Sinhala thread from the UI sidebar | N/A (`GET /threads/...`) | Restores original Sinhala user message and Sinhala answer from display store. | Passed as expected | PASS | Captured in Langfuse |
 | M7-06 | Similar | `මගේ කුඹුර SL-PADDY-MINNERIYA, වී වර්ගය Bg 300, වැපිරුවේ 2026-10-02.` | `save_farm_facts` | Saves exact `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02`; translated `Saved:` note keeps them verbatim. | Passed as expected | PASS | Captured in Langfuse |
