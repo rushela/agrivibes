@@ -1,0 +1,13 @@
+# Production Compose override for AWS EC2.
+# Requires Docker Compose v2.24+ (for !reset).
+# Usage:
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+
+services:
+  postgres:
+    ports: !reset []
+
+  backend:
+    environment:
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env for production}
+      LANGFUSE_ENVIRONMENT: production
