@@ -96,7 +96,16 @@ cd frontend && uv run pytest
 cd fieldsat && uv run pytest
 ```
 
-## Language layer (Sinhala)
+## Memory with Manners (Case 4)
+
+- **Persistent storage:** Uses PostgreSQL 17 (`DATABASE_URL`) with LangGraph's `AsyncPostgresStore` (farmer facts under `("farmers", user_id)` and thread metadata under `("threads", user_id)`) and `AsyncPostgresSaver` (per-thread checkpoints), so facts and conversations survive restarts. Falls back to in-memory when `DATABASE_URL` is unset.
+- **Farmer-stated facts only:** `save_farm_facts` saves `field_id`, `variety`, and `sowing_date` only when explicitly stated in the farmer's message (validated against FieldSat's `list_fields` and whole-word/substring checks, never guessed). Updating a field clears stale variety/date from the old field, and a deterministic `Saved:` / `Updated:` / `Cleared:` note is prepended to the reply.
+- **Conversation & memory controls:**
+  - Sidebar thread list, history reload, and delete (`GET/DELETE /threads/...`).
+  - `DELETE /memory/{user_id}` (guarded by `X-API-Key` when `ADMIN_API_KEY` is set) erases all saved facts and threads for that farmer.
+  - In-chat stretch commands: `"What do you remember about me?"` (`show_my_memory`) and `"Forget everything about me."` (`forget_my_memory`).
+
+## Language layer (Sinhala, Case 7)
 
 - **How it works:** `POST /chat` detects Sinhala script (`U+0D80–U+0DFF`) per message (`"si"` vs `"en"`), returning `language` in the response. Non-English messages are translated to English before the orchestrator so all agents and guardrails run unchanged, then translated back with a number and field-ID verification check (retrying once on mismatch, or returning the English answer with a short note). Protected tokens (`SL-PADDY-*`, `Bg` varieties, ISO dates, citation IDs) are masked before translation and restored verbatim. Original display turns (original Sinhala input and shown answer) are stored separately in the Store so reopening a thread from the sidebar restores the Sinhala conversation while keeping the agent checkpointer in English.
 - **Glossary:** Editable 12-term English/Sinhala farm glossary at `backend/src/agrivibe/core/glossary.json`.
