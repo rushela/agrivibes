@@ -32,6 +32,8 @@ services:
     depends_on:
       fieldsat:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -40,6 +42,8 @@ services:
       AGRIVIBE_API: http://backend:8000
       AGRIVIBE_BACKEND_MODE: lesson2
       AGRIVIBE_TIMEOUT: "180"
+      AGRIVIBE_LESSON2_USER_ID: ${AGRIVIBE_LESSON2_USER_ID:-farmer-001}
+      FARMER_NAME: ${FARMER_NAME:-Nimal Perera}
     depends_on:
       backend:
         condition: service_healthy

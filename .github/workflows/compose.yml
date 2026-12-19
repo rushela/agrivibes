@@ -17,4 +17,5 @@ jobs:
       - uses: actions/checkout@v7
       - run: cp .env.example .env
       - run: docker compose config --quiet
+      - run: docker compose -f compose.yaml -f compose.prod.yaml config --quiet
       - run: docker compose build
