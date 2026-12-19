@@ -1,5 +1,6 @@
 """Per-farmer conversation listing, metadata, history retrieval and individual deletion."""
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,6 +12,9 @@ from agrivibe.models.threads import Thread, ThreadSummary, ThreadTurn
 
 PAGE_SIZE = 100
 MAX_TITLE_LENGTH = 60
+DISPLAY_NAMESPACE = "thread_display"
+
+logger = logging.getLogger(__name__)
 
 
 def validate_user_id(user_id: str) -> None:
@@ -102,6 +106,32 @@ async def record_thread(store: BaseStore, user_id: str, thread_id: str, message:
     )
 
 
+async def record_display_turn(
+    store: BaseStore,
+    user_id: str,
+    thread_id: str,
+    *,
+    user_text_original: str,
+    answer_shown: str,
+    language: str,
+    tools_called: list[str] | None = None,
+) -> None:
+    """Appends one display turn (original user text + final shown answer) under ("thread_display", user_id)."""
+    item = await store.aget((DISPLAY_NAMESPACE, user_id), thread_id)
+    existing = item.value if item and isinstance(item.value, dict) else {}
+    turns = list(existing.get("turns") or [])
+    turns.append(
+        {
+            "user_text_original": user_text_original,
+            "answer_shown": answer_shown,
+            "language": language,
+            "timestamp": datetime.now(UTC).isoformat(),
+            "tools_called": list(tools_called or []),
+        }
+    )
+    await store.aput((DISPLAY_NAMESPACE, user_id), thread_id, {"turns": turns})
+
+
 async def list_threads(store: BaseStore, user_id: str) -> list[ThreadSummary]:
     """Returns every conversation belonging to one farmer, most recently updated first."""
     validate_user_id(user_id)
@@ -126,7 +156,24 @@ async def get_thread(
         return None
     summary = _summary_from_item(item)
     history: list[ThreadTurn] = []
-    if checkpointer is not None:
+    try:
+        display_item = await store.aget((DISPLAY_NAMESPACE, user_id), thread_id)
+    except Exception:
+        logger.exception("Failed to read display turns for thread %s", thread_id)
+        display_item = None
+
+    raw_turns = display_item.value.get("turns") if display_item and isinstance(display_item.value, dict) else None
+    if isinstance(raw_turns, list) and raw_turns:
+        history = [
+            ThreadTurn(
+                message=str(t.get("user_text_original", "")),
+                answer=str(t.get("answer_shown", "")),
+                tools_called=list(t.get("tools_called") or []),
+            )
+            for t in raw_turns
+            if isinstance(t, dict)
+        ]
+    elif checkpointer is not None:
         checkpoint_tuple = await checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
         if checkpoint_tuple is not None:
             messages = checkpoint_tuple.checkpoint.get("channel_values", {}).get("messages") or []
@@ -161,5 +208,6 @@ async def delete_thread(
         return False
     if checkpointer is not None:
         await checkpointer.adelete_thread(thread_id)
+    await store.adelete((DISPLAY_NAMESPACE, user_id), thread_id)
     await store.adelete(("threads", user_id), thread_id)
     return True

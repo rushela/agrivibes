@@ -31,6 +31,7 @@ from agrivibe.core.guardrails import (
     orchestrator_guardrails,
     specialist_guardrails,
 )
+from agrivibe.core.language import LanguageLayer
 from agrivibe.core.llm import create_chat_model
 from agrivibe.core.mcp import FieldSat
 from agrivibe.core.reranker import Reranker
@@ -156,7 +157,13 @@ def build_chat_service(
         ), *prompt_tracing(settings, "agrivibe-orchestrator", fieldsat.prompt(ORCHESTRATOR_PROMPT))],
     )
     tags = [f"guardrails:{'on' if settings.guardrails else 'off'}"]
-    return ChatService(orchestrator, observability=get_observability(), tags=tags, store=store)
+    return ChatService(
+        orchestrator,
+        observability=get_observability(),
+        tags=tags,
+        store=store,
+        language_layer=LanguageLayer(model),
+    )
 
 
 def get_chat_service(request: Request) -> ChatService:

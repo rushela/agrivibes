@@ -1,6 +1,6 @@
 """Bodies for POST /chat."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -19,6 +19,13 @@ class ChatRequest(BaseModel):
         default=None,
         max_length=200,
         description="The conversation to continue. Leave empty to start a new one; the response returns its id.",
+    )
+    language_mode: Literal["translate", "direct"] = Field(
+        default="translate",
+        description=(
+            "How non-English replies are produced: 'translate' translates the English answer back; "
+            "'direct' asks the Advisory Agent to write its recommendation directly in the farmer's language."
+        ),
     )
 
 
@@ -56,6 +63,14 @@ class ChatResponse(BaseModel):
     guardrails: list[str] = Field(
         default_factory=list,
         description="Guardrails that fired on this turn, and tool_error when a tool failed (Lesson 3).",
+    )
+    language: str = Field(
+        default="en",
+        description="Detected language ISO code for the farmer's message ('en' or 'si').",
+    )
+    language_mode: Literal["translate", "direct"] = Field(
+        default="translate",
+        description="Language mode used for this turn ('translate' or 'direct').",
     )
 
 
