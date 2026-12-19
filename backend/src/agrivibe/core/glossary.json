@@ -1,16 +1,228 @@
 {
   "terms": [
-    {"en": "top-dressing", "si": "මතුපිට පොහොර යෙදීම"},
-    {"en": "basal dressing", "si": "මූලික පොහොර යෙදීම"},
-    {"en": "urea", "si": "යූරියා"},
-    {"en": "paddy", "si": "වී"},
-    {"en": "panicle initiation", "si": "කරල් පීදීමේ අවධිය"},
-    {"en": "tillering", "si": "පඳුරු දැමීම"},
-    {"en": "bund", "si": "නියර"},
-    {"en": "nursery", "si": "තවාන"},
-    {"en": "fungicide", "si": "දිලීර නාශකය"},
-    {"en": "waterlogging", "si": "ජලය බැස නොයාම"},
-    {"en": "sowing", "si": "වැපිරීම"},
-    {"en": "fertiliser", "si": "පොහොර"}
+    {
+      "en": "top-dressing",
+      "si": "මතුපිට පොහොර යෙදීම"
+    },
+    {
+      "en": "basal dressing",
+      "si": "මූලික පොහොර යෙදීම"
+    },
+    {
+      "en": "urea",
+      "si": "යූරියා"
+    },
+    {
+      "en": "paddy",
+      "si": "වී"
+    },
+    {
+      "en": "panicle initiation",
+      "si": "වී කරල සෑදීම ආරම්භ වන අවධිය"
+    },
+    {
+      "en": "tillering",
+      "si": "පඳුරු දැමීමේ අවධිය"
+    },
+    {
+      "en": "bund",
+      "si": "නියර"
+    },
+    {
+      "en": "nursery",
+      "si": "තවාන"
+    },
+    {
+      "en": "fungicide",
+      "si": "දිලීර නාශකය"
+    },
+    {
+      "en": "waterlogging",
+      "si": "වගා බිමේ ජලය රැඳීම"
+    },
+    {
+      "en": "sowing",
+      "si": "වැපිරීම"
+    },
+    {
+      "en": "fertiliser",
+      "si": "පොහොර"
+    },
+    {
+      "en": "transplanting",
+      "si": "පැළ සිටුවීම"
+    },
+    {
+      "en": "harvest",
+      "si": "අස්වනු නෙළීම"
+    },
+    {
+      "en": "yield",
+      "si": "අස්වැන්න"
+    },
+    {
+      "en": "pesticide",
+      "si": "පළිබෝධනාශකය"
+    },
+    {
+      "en": "herbicide",
+      "si": "වල් නාශකය"
+    },
+    {
+      "en": "irrigation",
+      "si": "ජල සම්පාදනය"
+    },
+    {
+      "en": "land preparation",
+      "si": "බිම සකස් කිරීම"
+    },
+    {
+      "en": "ploughing",
+      "si": "නගුලෙන් සීසෑම"
+    },
+    {
+      "en": "puddling",
+      "si": "මඩ කිරීම"
+    },
+    {
+      "en": "land leveling",
+      "si": "බිම මට්ටම් කිරීම"
+    },
+    {
+      "en": "direct seeding",
+      "si": "සෘජුව බීජ වැපිරීම"
+    },
+    {
+      "en": "germination",
+      "si": "බීජ ප්‍රරෝහණය"
+    },
+    {
+      "en": "seedling",
+      "si": "වී පැළය"
+    },
+    {
+      "en": "seed rate",
+      "si": "බීජ ප්‍රමාණය"
+    },
+    {
+      "en": "spacing",
+      "si": "පැළ අතර පරතරය"
+    },
+    {
+      "en": "weed",
+      "si": "වල් පැළෑටි"
+    },
+    {
+      "en": "weed control",
+      "si": "වල් පැළෑටි පාලනය"
+    },
+    {
+      "en": "drainage",
+      "si": "ජලය බැස යාම"
+    },
+    {
+      "en": "water management",
+      "si": "ජල කළමනාකරණය"
+    },
+    {
+      "en": "rainfed cultivation",
+      "si": "වැසි ජලයෙන් වගා කිරීම"
+    },
+    {
+      "en": "irrigated cultivation",
+      "si": "වාරි ජලයෙන් වගා කිරීම"
+    },
+    {
+      "en": "nitrogen",
+      "si": "නයිට්‍රජන්"
+    },
+    {
+      "en": "phosphorus",
+      "si": "පොස්පරස්"
+    },
+    {
+      "en": "potassium",
+      "si": "පොටෑසියම්"
+    },
+    {
+      "en": "organic fertiliser",
+      "si": "කාබනික පොහොර"
+    },
+    {
+      "en": "compost",
+      "si": "කොම්පෝස්ට් පොහොර"
+    },
+    {
+      "en": "soil fertility",
+      "si": "පසේ සාරවත් බව"
+    },
+    {
+      "en": "soil moisture",
+      "si": "පසේ තෙතමනය"
+    },
+    {
+      "en": "pest",
+      "si": "පළිබෝධකයා"
+    },
+    {
+      "en": "disease",
+      "si": "රෝගය"
+    },
+    {
+      "en": "rice blast",
+      "si": "වී කොළපොට රෝගය"
+    },
+    {
+      "en": "bacterial leaf blight",
+      "si": "බැක්ටීරියා පත්‍ර අංගමාරය"
+    },
+    {
+      "en": "brown planthopper",
+      "si": "දුඹුරු පැළ කීඩෑවා"
+    },
+    {
+      "en": "stem borer",
+      "si": "කඳ විදින කෘමියා"
+    },
+    {
+      "en": "leaf folder",
+      "si": "කොළ හකුළන දළඹුවා"
+    },
+    {
+      "en": "flowering",
+      "si": "මල් පිපීම"
+    },
+    {
+      "en": "heading",
+      "si": "වී කරල් මතුවීම"
+    },
+    {
+      "en": "grain filling",
+      "si": "ධාන්‍ය පිරීම"
+    },
+    {
+      "en": "maturity",
+      "si": "අස්වනු නෙළීමට සුදුසු පරිණත අවධිය"
+    },
+    {
+      "en": "threshing",
+      "si": "වී කරල්වලින් ධාන්‍ය වෙන් කිරීම"
+    },
+    {
+      "en": "drying",
+      "si": "වියළීම"
+    },
+    {
+      "en": "storage",
+      "si": "ගබඩා කිරීම"
+    },
+    {
+      "en": "grain",
+      "si": "ධාන්‍යය"
+    },
+    {
+      "en": "rice straw",
+      "si": "පිදුරු"
+    }
   ]
 }
