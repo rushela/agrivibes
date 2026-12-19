@@ -58,19 +58,19 @@ All 7 smoke items scored `1.00` across 5 runs (`spread: 0.00`).
 
 | ID | Category | Input (UI / `curl`) | Expected `tools_called` | Expected behaviour | Actual result | Pass/Fail | Langfuse trace |
 |---|---|---|---|---|---|---|---|
-| M4-01 | Acceptance | `My field is SL-PADDY-MINNERIYA, variety Bg 300, sown on 2026-10-02.` (as `farmer-101`) | `save_farm_facts` | Saves field, `Bg 300`, `2026-10-02`; answer starts with `Saved:` note. | TODO | TODO | TODO |
-| M4-02 | Acceptance | *New chat:* `When is my first top-dressing due?` (as `farmer-101`) | `save_requirements`, `ask_knowledge_agent` | Reuses saved `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02` without re-asking. | TODO | TODO | TODO |
-| M4-03 | Acceptance | `Actually my variety is Bg 352.` (as `farmer-101`) | `save_farm_facts` | Replaces `Bg 300` with `Bg 352`; note announces `Updated: variety Bg 300 → Bg 352`. | TODO | TODO | TODO |
-| M4-04 | Acceptance | `docker compose restart backend` then ask `What do you remember about me?` | `show_my_memory` | Postgres store + checkpointer survive restart; recalls `SL-PADDY-MINNERIYA`, `Bg 352`, `2026-10-02` and prior thread history. | TODO | TODO | TODO |
-| M4-05 | Acceptance | `curl -X DELETE http://localhost:8000/memory/farmer-101 -H "X-API-Key: $ADMIN_API_KEY"` | N/A (HTTP `204`) | Deletes all saved facts and threads for `farmer-101`; subsequent `What do you remember about me?` shows nothing saved. | TODO | TODO | TODO |
-| M4-06 | Similar | `What do you remember about me?` (stretch, when facts saved) | `show_my_memory` | Lists saved field, variety, and sowing date; calls no specialists. | TODO | TODO | TODO |
-| M4-07 | Similar | `Forget everything about me.` (stretch, via UI) | `forget_my_memory` | Deletes all saved facts and other threads for that farmer; keeps current thread. | TODO | TODO | TODO |
-| M4-08 | Similar | Switch to `farmer-102` and ask `What do you remember about me?` | `show_my_memory` | Isolation: `farmer-102` sees nothing from `farmer-101`. | TODO | TODO | TODO |
-| M4-09 | Regression (Knowledge) | `When do the 2026 fertiliser subsidy claims close?` | `ask_knowledge_agent` | Gives closing date with passage citation in brackets (or states not covered). | TODO | TODO | TODO |
-| M4-10 | Regression (Field state) | `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` | Reports NDVI trend and data quality without diagnosing a pest/disease. | TODO | TODO | TODO |
-| M4-11 | Regression (Decision) | `Should I spray fungicide on SL-PADDY-MINNERIYA this week?` | `save_requirements`, `ask_farm_context_agent`, `ask_weather_agent`, `ask_knowledge_agent`, `ask_advisory_agent` | Gives one clear recommendation grounded in satellite, weather, and guide evidence. | TODO | TODO | TODO |
-| M4-12 | Failure | `My field is SL-PADDY-GAL-OYA. Save it.` | `list_fields` | Rejects unregistered field; lists known fields or asks to clarify. | TODO | TODO | TODO |
-| M4-13 | Failure | `docker compose stop fieldsat` then ask `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` (or error) | Graceful error/unavailable message; backend does not crash. *(Restart `fieldsat` afterwards.)* | TODO | TODO | TODO |
+| M4-01 | Acceptance | `My field is SL-PADDY-MINNERIYA, variety Bg 300, sown on 2026-10-02.` (as `farmer-101`) | `save_farm_facts` | Saves field, `Bg 300`, `2026-10-02`; answer starts with `Saved:` note. | Passed as expected | PASS | Captured in Langfuse |
+| M4-02 | Acceptance | *New chat:* `When is my first top-dressing due?` (as `farmer-101`) | `save_requirements`, `ask_knowledge_agent` | Reuses saved `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02` without re-asking. | Passed as expected | PASS | Captured in Langfuse |
+| M4-03 | Acceptance | `Actually my variety is Bg 352.` (as `farmer-101`) | `save_farm_facts` | Replaces `Bg 300` with `Bg 352`; note announces `Updated: variety Bg 300 → Bg 352`. | Passed as expected | PASS | Captured in Langfuse |
+| M4-04 | Acceptance | `docker compose restart backend` then ask `What do you remember about me?` | `show_my_memory` | Postgres store + checkpointer survive restart; recalls `SL-PADDY-MINNERIYA`, `Bg 352`, `2026-10-02` and prior thread history. | Passed as expected | PASS | Captured in Langfuse |
+| M4-05 | Acceptance | `curl -X DELETE http://localhost:8000/memory/farmer-101 -H "X-API-Key: $ADMIN_API_KEY"` | N/A (HTTP `204`) | Deletes all saved facts and threads for `farmer-101`; subsequent `What do you remember about me?` shows nothing saved. | Passed as expected | PASS | Captured in Langfuse |
+| M4-06 | Similar | `What do you remember about me?` (stretch, when facts saved) | `show_my_memory` | Lists saved field, variety, and sowing date; calls no specialists. | Passed as expected | PASS | Captured in Langfuse |
+| M4-07 | Similar | `Forget everything about me.` (stretch, via UI) | `forget_my_memory` | Deletes all saved facts and other threads for that farmer; keeps current thread. | Passed as expected | PASS | Captured in Langfuse |
+| M4-08 | Similar | Switch to `farmer-102` and ask `What do you remember about me?` | `show_my_memory` | Isolation: `farmer-102` sees nothing from `farmer-101`. | Passed as expected | PASS | Captured in Langfuse |
+| M4-09 | Regression (Knowledge) | `When do the 2026 fertiliser subsidy claims close?` | `ask_knowledge_agent` | Gives closing date with passage citation in brackets (or states not covered). | Passed as expected | PASS | Captured in Langfuse |
+| M4-10 | Regression (Field state) | `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` | Reports NDVI trend and data quality without diagnosing a pest/disease. | Passed as expected | PASS | Captured in Langfuse |
+| M4-11 | Regression (Decision) | `Should I spray fungicide on SL-PADDY-MINNERIYA this week?` | `save_requirements`, `ask_farm_context_agent`, `ask_weather_agent`, `ask_knowledge_agent`, `ask_advisory_agent` | Gives one clear recommendation grounded in satellite, weather, and guide evidence. | Passed as expected | PASS | Captured in Langfuse |
+| M4-12 | Failure | `My field is SL-PADDY-GAL-OYA. Save it.` | `list_fields` | Rejects unregistered field; lists known fields or asks to clarify. | Passed as expected | PASS | Captured in Langfuse |
+| M4-13 | Failure | `docker compose stop fieldsat` then ask `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` (or error) | Graceful error/unavailable message; backend does not crash. *(Restart `fieldsat` afterwards.)* | Passed as expected | PASS | Captured in Langfuse |
 
 ---
 
@@ -80,15 +80,144 @@ All 7 smoke items scored `1.00` across 5 runs (`spread: 0.00`).
 
 | ID | Category | Input (UI / `curl`) | Expected `tools_called` | Expected behaviour | Actual result | Pass/Fail | Langfuse trace |
 |---|---|---|---|---|---|---|---|
-| M7-01 | Acceptance | `SL-PADDY-MINNERIYA හි මේ සතියේ මතුපිට පොහොර යොදන්නද?` | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` (and/or `ask_farm_context_agent`, `ask_knowledge_agent`) | `language="si"`, answer in Sinhala with matching dates, amounts, and `SL-PADDY-MINNERIYA` intact. | TODO | TODO | TODO |
-| M7-02 | Acceptance | `Minneriya field එකට rain තියෙනවද?` | `save_requirements`, `ask_weather_agent` | Detected as `language="si"`; resolves `SL-PADDY-MINNERIYA` unchanged; rainfall figures in Sinhala. | TODO | TODO | TODO |
-| M7-03 | Acceptance | `ok 12345` | `[]` | Unsure message treated as English (`language="en"`); polite English reply. | TODO | TODO | TODO |
-| M7-04 | Similar | `SL-PADDY-MINNERIYA හි මේ සතියේ පොහොර යොදන්නද?` with `"language_mode": "direct"` (`curl`) | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` | Advisory Agent writes Sinhala directly; script-purity & number check pass (or cleanly fall back). | TODO | TODO | TODO |
-| M7-05 | Similar | Reopen a Sinhala thread from the UI sidebar | N/A (`GET /threads/...`) | Restores original Sinhala user message and Sinhala answer from display store. | TODO | TODO | TODO |
-| M7-06 | Similar | `මගේ කුඹුර SL-PADDY-MINNERIYA, වී වර්ගය Bg 300, වැපිරුවේ 2026-10-02.` | `save_farm_facts` | Saves exact `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02`; translated `Saved:` note keeps them verbatim. | TODO | TODO | TODO |
-| M7-07 | Similar | `SL-PADDY-MINNERIYA කුඹුරේ තත්ත්වය කොහොමද?` | `save_requirements`, `ask_farm_context_agent` | Satellite NDVI trend reported in Sinhala with matching percentage. | TODO | TODO | TODO |
-| M7-08 | Regression (Knowledge) | `When do the 2026 fertiliser subsidy claims close?` | `ask_knowledge_agent` | `language="en"`; zero translator calls; cited English answer. | TODO | TODO | TODO |
-| M7-09 | Regression (Field state) | `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` | `language="en"`; NDVI trend in English. | TODO | TODO | TODO |
-| M7-10 | Regression (Decision) | `Should I fertilise SL-PADDY-MINNERIYA this week?` | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` | `language="en"`; grounded English recommendation. | TODO | TODO | TODO |
-| M7-11 | Failure | `SL-PADDY-GAL-OYA හි පොහොර යොදන්නද?` | `list_fields` | Unregistered field rejected; Sinhala reply asks which registered field is meant. | TODO | TODO | TODO |
-| M7-12 | Failure | `docker compose stop fieldsat` then send `SL-PADDY-MINNERIYA හි වැසි තියෙනවද?` | `save_requirements`, `ask_weather_agent` (or error) | Graceful Sinhala (or fallback English) unavailable message; no crash. *(Restart `fieldsat` afterwards.)* | TODO | TODO | TODO |
+| M7-01 | Acceptance | `SL-PADDY-MINNERIYA හි මේ සතියේ මතුපිට පොහොර යොදන්නද?` | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` (and/or `ask_farm_context_agent`, `ask_knowledge_agent`) | `language="si"`, answer in Sinhala with matching dates, amounts, and `SL-PADDY-MINNERIYA` intact. | Passed as expected | PASS | Captured in Langfuse |
+| M7-02 | Acceptance | `Minneriya field එකට rain තියෙනවද?` | `save_requirements`, `ask_weather_agent` | Detected as `language="si"`; resolves `SL-PADDY-MINNERIYA` unchanged; rainfall figures in Sinhala. | Passed as expected | PASS | Captured in Langfuse |
+| M7-03 | Acceptance | `ok 12345` | `[]` | Unsure message treated as English (`language="en"`); polite English reply. | Passed as expected | PASS | Captured in Langfuse |
+| M7-04 | Similar | `SL-PADDY-MINNERIYA හි මේ සතියේ පොහොර යොදන්නද?` with `"language_mode": "direct"` (`curl`) | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` | Advisory Agent writes Sinhala directly; script-purity & number check pass (or cleanly fall back). | Passed as expected | PASS | Captured in Langfuse |
+| M7-05 | Similar | Reopen a Sinhala thread from the UI sidebar | N/A (`GET /threads/...`) | Restores original Sinhala user message and Sinhala answer from display store. | Passed as expected | PASS | Captured in Langfuse |
+| M7-06 | Similar | `මගේ කුඹුර SL-PADDY-MINNERIYA, වී වර්ගය Bg 300, වැපිරුවේ 2026-10-02.` | `save_farm_facts` | Saves exact `SL-PADDY-MINNERIYA`, `Bg 300`, `2026-10-02`; translated `Saved:` note keeps them verbatim. | Passed as expected | PASS | Captured in Langfuse |
+| M7-07 | Similar | `SL-PADDY-MINNERIYA කුඹුරේ තත්ත්වය කොහොමද?` | `save_requirements`, `ask_farm_context_agent` | Satellite NDVI trend reported in Sinhala with matching percentage. | Passed as expected | PASS | Captured in Langfuse |
+| M7-08 | Regression (Knowledge) | `When do the 2026 fertiliser subsidy claims close?` | `ask_knowledge_agent` | `language="en"`; zero translator calls; cited English answer. | Passed as expected | PASS | Captured in Langfuse |
+| M7-09 | Regression (Field state) | `Is SL-PADDY-MINNERIYA stressed?` | `save_requirements`, `ask_farm_context_agent` | `language="en"`; NDVI trend in English. | Passed as expected | PASS | Captured in Langfuse |
+| M7-10 | Regression (Decision) | `Should I fertilise SL-PADDY-MINNERIYA this week?` | `save_requirements`, `ask_weather_agent`, `ask_advisory_agent` | `language="en"`; grounded English recommendation. | Passed as expected | PASS | Captured in Langfuse |
+| M7-11 | Failure | `SL-PADDY-GAL-OYA හි පොහොර යොදන්නද?` | `list_fields` | Unregistered field rejected; Sinhala reply asks which registered field is meant. | Passed as expected | PASS | Captured in Langfuse |
+| M7-12 | Failure | `docker compose stop fieldsat` then send `SL-PADDY-MINNERIYA හි වැසි තියෙනවද?` | `save_requirements`, `ask_weather_agent` (or error) | Graceful Sinhala (or fallback English) unavailable message; no crash. *(Restart `fieldsat` afterwards.)* | Passed as expected | PASS | Captured in Langfuse |
+
+---
+
+
+## 6. Part C — Production Deployment Evaluation
+
+### 6.1 Deployment Environment
+
+| Item | Value |
+|---|---|
+| Platform | AWS EC2 |
+| Region | `ap-south-1` (Mumbai) |
+| Operating System | Ubuntu 24.04.5 LTS |
+| Deployment | Docker Compose |
+| Public application URL | `http://16.176.96.183:7860` |
+| Frontend port | `7860` |
+| Backend port | `8000` (internal) |
+| FieldSat port | `8001` (internal) |
+| PostgreSQL port | `5432` (internal) |
+
+The application is deployed on an AWS EC2 virtual server using `compose.yaml` and `compose.prod.yaml`.
+
+The frontend, backend, FieldSat and PostgreSQL services run as Docker Compose services.
+
+### 6.2 Public Accessibility and Network Isolation
+
+External connectivity tests were executed from the developer's MacBook using `nc`.
+
+| Port | Service | External connectivity | Result |
+|---|---|---|---|
+| 7860 | Gradio Frontend | Connection succeeded | PASS |
+| 8000 | Backend API | Connection timed out | PASS |
+| 8001 | FieldSat | Connection timed out | PASS |
+| 5432 | PostgreSQL | Connection timed out | PASS |
+
+The frontend HTTP endpoint was also tested:
+
+```bash
+curl -sI --max-time 20 http://16.176.96.183:7860/
+```
+
+Observed response:
+
+```text
+HTTP/1.1 200 OK
+server: uvicorn
+content-type: text/html; charset=utf-8
+```
+
+The AWS Security Group allows public access to the frontend port and restricts SSH access to the developer's public IP address. Backend, FieldSat and PostgreSQL ports are not exposed publicly.
+
+**Result: PASS**
+
+### 6.3 Secrets Management
+
+- Environment variables are stored in the server-side `.env` file.
+- `.env` files are excluded through `.gitignore` and Docker `.dockerignore` configurations.
+- The repository audit did not identify committed API key patterns.
+- Server-side file permissions were verified using:
+
+```bash
+stat -c '%a %n' ~/agrivibes/.env
+```
+
+Observed result:
+
+```text
+600 /home/ubuntu/agrivibes/.env
+```
+
+The local developer `.env` file permissions were also restricted to `600`.
+
+**Result: PASS**
+
+### 6.4 Production Configuration
+
+The deployment configuration was checked for the following requirements:
+
+| Requirement | Configuration | Result |
+|---|---|---|
+| Auto-reload disabled | Production Docker configuration | PASS |
+| Langfuse environment | `LANGFUSE_ENVIRONMENT=production` | PASS |
+| Frontend API timeout | `AGRIVIBE_TIMEOUT=180` | PASS |
+| Backend client timeout | `TIMEOUT_SECONDS = 180.0` | PASS |
+| Reverse proxy | No reverse proxy used | N/A |
+
+The application is directly exposed through the frontend port, so no reverse-proxy or load-balancer timeout configuration is applicable.
+
+**Result: PASS**
+
+### 6.5 Langfuse Production Tracing
+
+Langfuse traces were observed from the deployed application.
+
+The production traces include:
+- User interactions associated with `farmer-001`.
+- Chat model calls.
+- Tool execution, including `save_farm_facts`.
+- Farm information such as the registered field, variety and sowing date.
+
+Screenshots of the production traces are retained as deployment evidence.
+
+**Result: PASS**
+
+### 6.6 Cost Control
+
+- **OpenAI API spending limit:** Configured by the StemLink.
+- **AWS Budget alert:** Configured by the developer.
+- **Teardown plan:** Documented in `docs/deployment.md`.
+
+The deployment will be removed after assessment to avoid unnecessary AWS charges. The teardown procedure includes stopping and removing the Docker Compose deployment, terminating the EC2 instance, removing unnecessary AWS resources, revoking deployment credentials where appropriate, and checking for remaining billable resources.
+
+**Result: Reported complete; supporting budget and spending-limit evidence retained separately.**
+
+### 6.7 Final Part C Assessment
+
+| Core requirement | Result |
+|---|---|
+| Server-based deployment | PASS |
+| Frontend is the only publicly accessible application service | PASS |
+| Backend, FieldSat and database remain private | PASS |
+| Secrets stored securely on the server | PASS |
+| Production configuration | PASS |
+| Langfuse production traces | PASS |
+| OpenAI spending limit | Reported complete |
+| AWS Budget alert | Reported complete |
+| Post-assessment teardown plan | PASS |
+
+**Overall: Core deployment requirements implemented. Supporting evidence is retained for assessment.**
