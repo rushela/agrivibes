@@ -1,4 +1,4 @@
-# Final Human Pre-Submission Checklist
+# Final Pre-Submission Checklist
 
 This checklist covers everything that requires live AWS, Langfuse, OpenAI, or browser access and cannot be verified from the repository alone.
 
