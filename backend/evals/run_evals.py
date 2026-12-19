@@ -43,7 +43,10 @@ class Runner:
             # A plain handler nests under the experiment item's span. Safe without a lock: chat() reads
             # service.tracer before its first await, so concurrent items can't swap it mid-call.
             service.tracer = CallbackHandler(public_key=self.settings.langfuse_public_key)
-        reply = await service.chat(item.input, user_id=f"eval-{item.id}-{tag}")
+        user_id = f"eval-{item.id}-{tag}"
+        for prior in item.setup:
+            await service.chat(prior, user_id=user_id)
+        reply = await service.chat(item.input, user_id=user_id)
         return {"answer": reply.answer, "tools": reply.tools_called, "evidence": evidence_text(reply.findings),
                 "guardrails": reply.guardrails}
 
