@@ -147,6 +147,7 @@ server {
 ## 7. Cost Controls
 
 1. **OpenAI spending limit:** Set a hard monthly budget cap (e.g. `$10–$20`) in the OpenAI Billing dashboard.
+   - The OpenAI spending limit is managed by the course mentor on the organization and cannot be verified from the student key. App-level limits (`MAX_MODEL_CALLS=12`, `MAX_TOOL_CALLS=10` per turn) and stopping the instance outside the demo window are the additional controls.
 2. **AWS Budget alert:** Create a Zero-Spend or low-threshold (e.g. `$5`) monthly budget alert in AWS Billing & Cost Management.
 3. **Public frontend abuse:** Because Gradio has no login in `lesson2` mode, anyone who discovers `http://<EC2_PUBLIC_IP>:7860` can trigger OpenAI calls. Mitigate by restricting Security Group port `7860` to your/lecturer IPs or adding HTTP Basic Auth in Nginx.
 
@@ -160,4 +161,14 @@ server {
    docker compose -f compose.yaml -f compose.prod.yaml down -v
    ```
 2. In the **AWS EC2 Console**: terminate the EC2 instance and verify no orphaned EBS volumes or Elastic IPs remain.
-3. In **AWS Billing & Cost Management**: confirm no active compute/storage charges continue accruing.
+3. Delete the EC2 key pair in **AWS EC2 → Key Pairs** (and remove the local `.pem` file).
+4. Revoke/delete the server's OpenAI project key, Pinecone key, dedicated Copernicus OAuth client, and Langfuse API keys, and rotate `ADMIN_API_KEY`.
+5. In **AWS Billing & Cost Management**: confirm no active compute/storage charges continue accruing.
+
+---
+
+## 9. Known Limitations
+
+- **Public HTTP only (no HTTPS):** Direct access on `http://<EC2_PUBLIC_IP>:7860` is unencrypted HTTP unless placed behind a TLS reverse proxy (such as Caddy or Nginx with a certificate).
+- **Fixed user ID (`farmer-001`):** In `lesson2` mode, all visitors to the Gradio frontend share `AGRIVIBE_LESSON2_USER_ID=farmer-001`.
+- **Mentor-managed OpenAI spending limit:** The organization-level OpenAI spending limit is managed by the course mentor and cannot be verified directly from the student key.
