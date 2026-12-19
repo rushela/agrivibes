@@ -55,3 +55,12 @@ def test_the_guard_accepts_the_right_key(client, store):
 def test_an_invalid_user_id_is_rejected():
     with pytest.raises(ValueError):
         asyncio.run(delete_farmer_memory(InMemoryStore(), "bad id"))
+
+
+def test_delete_empty_farmer_succeeds_with_204(client, store):
+    with_admin_key(None)
+
+    response = client.delete("/memory/farmer-never-seen")
+
+    assert response.status_code == 204
+    assert store.get(("farmers", "farmer-101"), "farm") is not None

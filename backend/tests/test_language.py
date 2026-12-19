@@ -600,3 +600,112 @@ def test_display_store_failure_does_not_fail_chat_turn(client, vector_store, mon
     empty_thread = asyncio.run(get_thread(service.store, None, "farmer-fail-safe", "empty-thread"))
     assert empty_thread is not None
     assert empty_thread.history == []
+
+
+def test_translate_to_english_dropped_placeholder_falls_back_to_original():
+    model = ScriptedChatModel(
+        replies=[
+            AIMessage(content="Should I fertilise the field?"),
+            AIMessage(content="Should I fertilise the field?"),
+        ]
+    )
+    layer = LanguageLayer(model)
+    original = "SL-PADDY-MINNERIYA හි පොහොර යොදන්නද?"
+    assert asyncio.run(layer.translate_to_english(original, "si")) == original
+    assert model.calls == 2
+
+
+def test_load_glossary_missing_and_invalid_json(tmp_path):
+    import pytest
+
+    with pytest.raises(FileNotFoundError):
+        load_glossary(tmp_path / "does_not_exist.json")
+
+    bad_file = tmp_path / "bad.json"
+    bad_file.write_text('{"terms": "not-a-list"}', encoding="utf-8")
+    with pytest.raises(TypeError):
+        load_glossary(bad_file)
+
+
+def test_translator_exception_in_chat_service_falls_back_gracefully(client, vector_store):
+    class RaisingChatModel(ScriptedChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise RuntimeError("OpenAI timeout")
+
+    names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory"]
+    models = {name: ScriptedChatModel(replies=[]) for name in names}
+    models["orchestrator"] = ScriptedChatModel(replies=[AIMessage(content="Wait: 20 mm rain expected.")])
+    fieldsat = asyncio.run(load_fake_fieldsat())
+    store = InMemoryStore()
+    agent = build_orchestrator(
+        models["orchestrator"],
+        fieldsat,
+        build_weather_agent(models["weather"], fieldsat),
+        build_farm_context_agent(models["farm_context"], fieldsat),
+        build_fieldoracle_agent(models["knowledge"], vector_store),
+        build_advisory_agent(models["advisory"]),
+        checkpointer=InMemorySaver(),
+        store=store,
+    )
+    service = ChatService(agent, store=store, language_layer=LanguageLayer(RaisingChatModel(replies=[])))
+    app.dependency_overrides[get_chat_service] = lambda: service
+
+    resp = client.post("/chat", json={"message": "වැසි තියෙනවද?", "user_id": "farmer-err"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["language"] == "si"
+    assert body["answer"].startswith(FALLBACK_NOTE)
+    assert "Wait: 20 mm rain expected." in body["answer"]
+
+
+def test_direct_mode_advisory_exception_returns_failed_summary(client, vector_store):
+    class RaisingAdvisoryModel(ScriptedChatModel):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            raise RuntimeError("Advisory LLM down")
+
+    req = {
+        "field_id": "SL-PADDY-MINNERIYA",
+        "crop": "paddy",
+        "problem": "fertilise",
+        "timeframe": "this week",
+    }
+    models, _, _ = _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="Should I fertilise __TOKEN_0__?"),
+            AIMessage(content="එම නියෝජිතයා අසාර්ථක විය."),
+        ],
+        orchestrator=[
+            _tool_call("save_requirements", req),
+            _tool_call("ask_advisory_agent", {"decision": "Should the farmer fertilise?"}),
+        ],
+    )
+    # Replace advisory with a raising model
+    fieldsat = asyncio.run(load_fake_fieldsat())
+    store = InMemoryStore()
+    translator_model = ScriptedChatModel(
+        replies=[
+            AIMessage(content="Should I fertilise __TOKEN_0__?"),
+            AIMessage(content="එම නියෝජිතයා අසාර්ථක විය."),
+        ]
+    )
+    agent = build_orchestrator(
+        models["orchestrator"],
+        fieldsat,
+        build_weather_agent(models["weather"], fieldsat),
+        build_farm_context_agent(models["farm_context"], fieldsat),
+        build_fieldoracle_agent(models["knowledge"], vector_store),
+        build_advisory_agent(RaisingAdvisoryModel(replies=[])),
+        checkpointer=InMemorySaver(),
+        store=store,
+    )
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(
+        agent, store=store, language_layer=LanguageLayer(translator_model)
+    )
+
+    resp = client.post(
+        "/chat",
+        json={"message": "SL-PADDY-MINNERIYA හි පොහොර යොදන්නද?", "user_id": "farmer-adv-err", "language_mode": "direct"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["answer"] == "එම නියෝජිතයා අසාර්ථක විය."

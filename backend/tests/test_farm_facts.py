@@ -277,3 +277,60 @@ def test_a_first_save_clears_nothing(client, vector_store):
 
     assert saved(agent) == {"variety": "Bg 300", "field_id": MINNERIYA}
     assert "Cleared" not in body["answer"]
+
+
+def test_show_my_memory_when_nothing_saved(client, vector_store):
+    use_orchestrator(
+        vector_store,
+        orchestrator=[
+            calls(("show_my_memory", {})),
+            AIMessage(content="Nothing is saved about you yet."),
+        ],
+    )
+
+    body = chat(client, "What do you remember about me?", user_id="farmer-empty")
+
+    assert body["tools_called"] == ["show_my_memory"]
+    assert "Nothing is saved" in body["answer"]
+
+
+def test_forget_my_memory_without_store_returns_clean_message():
+    from agrivibe.agents.orchestrator.memory import FarmerContext
+    from agrivibe.agents.orchestrator.tools import make_forget_my_memory
+
+    tool = make_forget_my_memory(None)
+    runtime = type("R", (), {"store": None, "context": FarmerContext(user_id="farmer-101"), "config": {}})()
+    result = asyncio.run(tool.coroutine(runtime=runtime))
+    assert "Nothing is saved" in result
+
+
+def test_save_farm_facts_handles_list_fields_failure():
+    import pytest
+    from langchain_core.messages import HumanMessage
+    from langchain_core.tools import tool as lc_tool
+    from langgraph.store.memory import InMemoryStore
+
+    from agrivibe.agents.orchestrator.memory import FarmerContext
+    from agrivibe.agents.orchestrator.tools import make_save_farm_facts
+
+    @lc_tool
+    async def broken_list_fields() -> str:
+        """Broken list_fields tool."""
+        raise RuntimeError("FieldSat unreachable")
+
+    save_tool = make_save_farm_facts(broken_list_fields)
+    store = InMemoryStore()
+    state = {"messages": [HumanMessage(content="My field is Minneriya.")]}
+    runtime = type(
+        "R",
+        (),
+        {
+            "store": store,
+            "state": state,
+            "context": FarmerContext(user_id="farmer-101"),
+            "tool_call_id": "tc-1",
+        },
+    )()
+
+    with pytest.raises(RuntimeError, match="FieldSat unreachable"):
+        asyncio.run(save_tool.coroutine(field_id=MINNERIYA, runtime=runtime))

@@ -258,7 +258,11 @@ class LanguageLayer:
         if source_lang == "en":
             return text
         for strict in (False, True):
-            translated, placeholders_ok = await self._translate(text, source_lang, "en", strict=strict)
+            try:
+                translated, placeholders_ok = await self._translate(text, source_lang, "en", strict=strict)
+            except Exception as error:  # noqa: BLE001 - fall back to original text if translator fails
+                logger.warning("Input translation failed (strict=%s): %s", strict, error)
+                continue
             if placeholders_ok:
                 return translated
             logger.warning("Input translation dropped protected placeholder (strict=%s)", strict)
@@ -274,7 +278,11 @@ class LanguageLayer:
             return english_text, True
 
         for strict in (False, True):
-            translated, placeholders_ok = await self._translate(english_text, "en", target_lang, strict=strict)
+            try:
+                translated, placeholders_ok = await self._translate(english_text, "en", target_lang, strict=strict)
+            except Exception as error:  # noqa: BLE001 - fall back to English + note if translator fails
+                logger.warning("Output translation failed (strict=%s): %s", strict, error)
+                continue
             if (
                 placeholders_ok
                 and verify_numbers_and_fields(english_text, translated)
