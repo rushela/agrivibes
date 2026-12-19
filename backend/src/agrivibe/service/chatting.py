@@ -1,3 +1,4 @@
+import logging
 from typing import Literal
 from uuid import uuid4
 
@@ -16,7 +17,9 @@ from agrivibe.core.language import (
 from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
-from agrivibe.service.threads import record_thread
+from agrivibe.service.threads import record_display_turn, record_thread
+
+logger = logging.getLogger(__name__)
 
 
 def tools_called(messages: list[BaseMessage]) -> list[str]:
@@ -134,6 +137,20 @@ class ChatService:
                 final_answer = (await self.language_layer.translate_from_english(combined_english, language))[0]
         else:
             final_answer = f"{note}\n\n{raw_answer}" if note else raw_answer
+
+        if self.store is not None:
+            try:
+                await record_display_turn(
+                    self.store,
+                    user_id,
+                    thread_id,
+                    user_text_original=message,
+                    answer_shown=final_answer,
+                    language=language,
+                    tools_called=called,
+                )
+            except Exception:
+                logger.exception("Failed to record display turn for thread %s", thread_id)
 
         return ChatResponse(
             message=message,

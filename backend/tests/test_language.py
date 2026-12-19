@@ -27,6 +27,7 @@ from agrivibe.core.language import (
 from agrivibe.dependencies import get_chat_service
 from agrivibe.main import app
 from agrivibe.service.chatting import ChatService
+from agrivibe.service.threads import DISPLAY_NAMESPACE, delete_thread, get_thread, record_thread
 from tests.fakes import ScriptedChatModel, load_fake_fieldsat
 
 
@@ -475,3 +476,127 @@ def test_translate_from_english_impure_script_triggers_fallback():
     assert model.calls == 2
     assert answer.startswith(FALLBACK_NOTE)
     assert english in answer
+
+
+def test_get_thread_returns_sinhala_display_turns_while_checkpointer_stays_english(client, vector_store):
+    sinhala_input = "Minneriya field එකට Bg 300 වැපිරුවේ 2026-03-15. Top-dressing යොදන්නද?"
+    _models, _, store = _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="__TOKEN_0__ sown __TOKEN_1__ on Minneriya field. Should I apply top-dressing?"),
+            AIMessage(
+                content=(
+                    "සුරකින ලදී: ප්‍රභේදය __TOKEN_0__, වැපිරූ දිනය __TOKEN_1__.\n\n"
+                    "රැඳී සිටින්න: 20 mm වැසි ඇත."
+                )
+            ),
+        ],
+        orchestrator=[
+            _tool_call("save_farm_facts", {"variety": "Bg 300", "sowing_date": "2026-03-15"}),
+            AIMessage(content="Wait: 20 mm of rain is expected."),
+        ],
+    )
+    # Grab the checkpointer from the orchestrator inside app.state / dependency override
+    service = app.dependency_overrides[get_chat_service]()
+    checkpointer = service.orchestrator.checkpointer
+
+    resp = client.post("/chat", json={"message": sinhala_input, "user_id": "farmer-display-1"})
+    assert resp.status_code == 200
+    body = resp.json()
+
+    # Checkpointer still has English for the agents
+    cp_tuple = asyncio.run(checkpointer.aget_tuple({"configurable": {"thread_id": body["thread_id"]}}))
+    cp_msgs = cp_tuple.checkpoint["channel_values"]["messages"]
+    assert "Should I apply top-dressing?" in cp_msgs[0].text
+
+    # Reopening the thread returns the original Sinhala input and Sinhala answer
+    thread = asyncio.run(get_thread(store, checkpointer, "farmer-display-1", body["thread_id"]))
+    assert thread is not None
+    assert len(thread.history) == 1
+    assert thread.history[0].message == sinhala_input
+    assert thread.history[0].answer == body["answer"]
+    assert thread.history[0].tools_called == body["tools_called"]
+
+
+def test_get_thread_english_turn_and_legacy_fallback(client, vector_store):
+    _build_chat_with_language(
+        vector_store,
+        translator_replies=[],
+        orchestrator=[AIMessage(content="All clear on SL-PADDY-MINNERIYA.")],
+    )
+    service = app.dependency_overrides[get_chat_service]()
+    store = service.store
+    checkpointer = service.orchestrator.checkpointer
+
+    # English turn stored normally and matches history
+    resp = client.post("/chat", json={"message": "Is SL-PADDY-MINNERIYA ok?", "user_id": "farmer-en-disp"})
+    assert resp.status_code == 200
+    body = resp.json()
+    thread = asyncio.run(get_thread(store, checkpointer, "farmer-en-disp", body["thread_id"]))
+    assert thread is not None
+    assert len(thread.history) == 1
+    assert thread.history[0].message == "Is SL-PADDY-MINNERIYA ok?"
+    assert thread.history[0].answer == "All clear on SL-PADDY-MINNERIYA."
+
+    # Simulate an older thread with no display turns: delete display key, keep checkpointer
+    asyncio.run(store.adelete((DISPLAY_NAMESPACE, "farmer-en-disp"), body["thread_id"]))
+    legacy_thread = asyncio.run(get_thread(store, checkpointer, "farmer-en-disp", body["thread_id"]))
+    assert legacy_thread is not None
+    assert len(legacy_thread.history) == 1
+    assert legacy_thread.history[0].message == "Is SL-PADDY-MINNERIYA ok?"
+    assert legacy_thread.history[0].answer == "All clear on SL-PADDY-MINNERIYA."
+
+
+def test_delete_thread_removes_display_turns_but_keeps_memory_facts(client, vector_store):
+    sinhala_input = "Minneriya field එකට Bg 300 වැපිරුවේ 2026-03-15."
+    _build_chat_with_language(
+        vector_store,
+        translator_replies=[
+            AIMessage(content="__TOKEN_0__ sown __TOKEN_1__ on Minneriya field."),
+            AIMessage(content="සුරකින ලදී: ප්‍රභේදය __TOKEN_0__, වැපිරූ දිනය __TOKEN_1__."),
+        ],
+        orchestrator=[
+            _tool_call("save_farm_facts", {"variety": "Bg 300", "sowing_date": "2026-03-15"}),
+            AIMessage(content="Noted."),
+        ],
+    )
+    service = app.dependency_overrides[get_chat_service]()
+    store = service.store
+    checkpointer = service.orchestrator.checkpointer
+
+    resp = client.post("/chat", json={"message": sinhala_input, "user_id": "farmer-del-disp"})
+    assert resp.status_code == 200
+    thread_id = resp.json()["thread_id"]
+
+    assert asyncio.run(store.aget((DISPLAY_NAMESPACE, "farmer-del-disp"), thread_id)) is not None
+    deleted = asyncio.run(delete_thread(store, checkpointer, "farmer-del-disp", thread_id))
+    assert deleted is True
+    assert asyncio.run(store.aget((DISPLAY_NAMESPACE, "farmer-del-disp"), thread_id)) is None
+
+    # Saved farm facts in ("farmers", user_id) remain intact
+    saved = asyncio.run(store.aget(("farmers", "farmer-del-disp"), "farm"))
+    assert saved is not None
+    assert saved.value["variety"] == "Bg 300"
+
+
+def test_display_store_failure_does_not_fail_chat_turn(client, vector_store, monkeypatch):
+    _build_chat_with_language(
+        vector_store,
+        translator_replies=[],
+        orchestrator=[AIMessage(content="All clear on SL-PADDY-MINNERIYA.")],
+    )
+
+    async def broken_record_display_turn(*args, **kwargs):
+        raise RuntimeError("simulated store outage")
+
+    monkeypatch.setattr("agrivibe.service.chatting.record_display_turn", broken_record_display_turn)
+    resp = client.post("/chat", json={"message": "Is SL-PADDY-MINNERIYA ok?", "user_id": "farmer-fail-safe"})
+    assert resp.status_code == 200
+    assert resp.json()["answer"] == "All clear on SL-PADDY-MINNERIYA."
+
+    # Keep record_thread imported and verified for empty thread fallback
+    service = app.dependency_overrides[get_chat_service]()
+    asyncio.run(record_thread(service.store, "farmer-fail-safe", "empty-thread", "Hello"))
+    empty_thread = asyncio.run(get_thread(service.store, None, "farmer-fail-safe", "empty-thread"))
+    assert empty_thread is not None
+    assert empty_thread.history == []
