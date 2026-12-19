@@ -32,12 +32,61 @@ AGRIVIBE_BACKEND_MODE=lesson2 uv run python app.py
 
 ## Run with Docker Compose
 
+**Local development:**
 ```bash
 cp .env.example .env
 docker compose up -d --build
 ```
 
-The app runs at http://localhost:7860.
+**Production (AWS EC2, Compose v2.24+):**
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+```
+
+The app runs at `http://localhost:7860` (or `http://<EC2_PUBLIC_IP>:7860` on EC2).
+
+## Environment Variables (`.env`)
+
+| Variable | Required | Default / Example | Purpose |
+|---|---|---|---|
+| `OPENAI_API_KEY` | Yes | — | OpenAI chat, moderation, embeddings, and judge models |
+| `PINECONE_API_KEY` | Yes | — | Pinecone vector search and reranking |
+| `COPERNICUS_CLIENT_ID`, `COPERNICUS_CLIENT_SECRET` | Yes | — | Live Sentinel-2 NDVI in FieldSat |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Yes | `agrivibe` / `replace-with-...` | PostgreSQL 17 credentials |
+| `DATABASE_URL` | Yes | `postgresql://agrivibe:...@postgres:5432/agrivibe` | Persistent LangGraph store + checkpointer |
+| `ADMIN_API_KEY` | Prod | `replace-with-...` | Guards `DELETE /memory/{user_id}` (`X-API-Key`); required by `compose.prod.yaml` |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional | — | Enables Langfuse tracing and 👍/👎 feedback |
+| `LANGFUSE_BASE_URL`, `LANGFUSE_ENVIRONMENT` | Optional | `https://cloud.langfuse.com`, `production` | Langfuse host and environment tag |
+| `CHAT_MODEL`, `JUDGE_MODEL` | Optional | `openai:gpt-6-luna` | Chat and eval judge models |
+| `GUARDRAILS`, `MODERATION` | Optional | `true`, `true` | Safety guardrails and input moderation |
+| `FRONTEND_PORT` | Optional | `7860` | Public host port for the Gradio UI |
+| `AGRIVIBE_LESSON2_USER_ID`, `FARMER_NAME` | Optional | `farmer-001`, `Nimal Perera` | Demo farmer ID and display name in `lesson2` mode |
+
+## Architecture
+
+See [docs/architecture.md](docs/architecture.md) for the full port & component breakdown.
+
+```mermaid
+flowchart LR
+  User["Farmer Browser"] -->|"Public HTTP :7860"| FE["Gradio Frontend (timeout 180s)"]
+  subgraph Internal["Docker Compose Internal Network (not public)"]
+    FE -->|"Internal HTTP :8000"| BE["FastAPI Backend (LanguageLayer + Orchestrator + 4 Specialists)"]
+    BE -->|"Internal MCP :8001"| FS["FieldSat MCP (Copernicus + Open-Meteo)"]
+    BE -->|"Internal :5432"| PG["PostgreSQL 17 (Store + Checkpointer + Display Turns)"]
+  end
+  BE --> OAI["OpenAI API"]
+  BE --> PC["Pinecone"]
+  BE --> LF["Langfuse"]
+```
+
+## Documentation
+
+- [docs/extension.md](docs/extension.md) — Design, integration, alternatives, trade-offs, and limitations for Case 4 & Case 7
+- [docs/architecture.md](docs/architecture.md) — Extended architecture diagram and public vs. internal port table
+- [docs/deployment.md](docs/deployment.md) — End-to-end AWS EC2 deployment, security verification, cost controls, and teardown
+- [docs/evaluation.md](docs/evaluation.md) — Automated eval results, CI gate baseline, and manual evaluation tables
+- [docs/demo-script.md](docs/demo-script.md) — 6-minute lecturer demo video script
+- [DEMO.md](DEMO.md) — Quick `curl` commands for Case 7 & Case 1
 
 ## Tests
 
