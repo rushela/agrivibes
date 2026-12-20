@@ -1,5 +1,10 @@
 # AgriVibe
 
+## Demo Video
+
+- **YouTube walkthrough:** [Watch the AgriVibe Demo Video]
+https://www.youtube.com/watch?v=Pb9c-4FCYzg
+
 ## Requirements
 
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
@@ -111,6 +116,8 @@ flowchart TB
 - [docs/evaluation.md](docs/evaluation.md) — Automated eval results, CI gate baseline, and manual evaluation tables
 - [docs/demo-script.md](docs/demo-script.md) — 6-minute lecturer demo video script
 - [DEMO.md](DEMO.md) — Quick `curl` commands for Case 7 & Case 1
+
+
 
 ## Tests
 
