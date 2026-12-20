@@ -96,6 +96,26 @@ cd frontend && uv run pytest
 cd fieldsat && uv run pytest
 ```
 
+## Evaluations
+
+Run from `backend/`:
+
+### Run the evaluation suite
+
+```bash
+uv run python -m evals.run_evals
+```
+
+Executes the evaluation suite using the configured golden dataset (`backend/evals/golden.jsonl`).
+
+### Run the evaluation gate
+
+```bash
+uv run python -m evals.gate
+```
+
+Executes the evaluation gate against `backend/evals/baseline.json` and the thresholds in `backend/evals/gate.toml`.
+
 ## Memory with Manners (Case 4)
 
 - **Persistent storage:** Uses PostgreSQL 17 (`DATABASE_URL`) with LangGraph's `AsyncPostgresStore` (farmer facts under `("farmers", user_id)` and thread metadata under `("threads", user_id)`) and `AsyncPostgresSaver` (per-thread checkpoints), so facts and conversations survive restarts. Falls back to in-memory when `DATABASE_URL` is unset.
