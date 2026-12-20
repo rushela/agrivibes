@@ -172,3 +172,45 @@ server {
 - **Public HTTP only (no HTTPS):** Direct access on `http://<EC2_PUBLIC_IP>:7860` is unencrypted HTTP unless placed behind a TLS reverse proxy (such as Caddy or Nginx with a certificate).
 - **Fixed user ID (`farmer-001`):** In `lesson2` mode, all visitors to the Gradio frontend share `AGRIVIBE_LESSON2_USER_ID=farmer-001`.
 - **Mentor-managed OpenAI spending limit:** The organization-level OpenAI spending limit is managed by the course mentor and cannot be verified directly from the student key.
+
+---
+
+## 10. Troubleshooting
+
+### Problem 1: FieldSat Container Is Unhealthy
+
+1. Inspect container status and logs:
+   ```bash
+   docker compose -f compose.yaml -f compose.prod.yaml ps
+   docker compose -f compose.yaml -f compose.prod.yaml logs fieldsat
+   docker compose -f compose.yaml -f compose.prod.yaml logs --tail=100 fieldsat
+   ```
+2. Check that the required Copernicus variables are present (names only, without printing secret values):
+   ```bash
+   grep -E '^(COPERNICUS_CLIENT_ID|COPERNICUS_CLIENT_SECRET)=' .env | cut -d= -f1
+   ```
+3. `fieldsat/Dockerfile` checks TCP port `8001` (`socket.create_connection(('127.0.0.1', 8001), 2)`). Missing or invalid `COPERNICUS_CLIENT_ID` / `COPERNICUS_CLIENT_SECRET` will prevent `create_live_server()` from starting or cause live satellite-data calls to fail; other startup errors (port conflict, network error) will appear in `docker compose logs fieldsat`.
+4. After correcting `.env`, recreate `fieldsat` and re-check `docker compose ps` until `STATUS` shows `(healthy)`.
+
+### Problem 2: Backend Waiting for PostgreSQL
+
+1. Inspect `postgres` and `backend` container status and logs:
+   ```bash
+   docker compose -f compose.yaml -f compose.prod.yaml ps
+   docker compose -f compose.yaml -f compose.prod.yaml logs postgres
+   docker compose -f compose.yaml -f compose.prod.yaml logs backend
+   ```
+2. In `compose.yaml`, `backend` uses `depends_on: postgres: condition: service_healthy`. A running `postgres` container is not immediately ready for queries until `pg_isready -U ${POSTGRES_USER:-agrivibe} -d ${POSTGRES_DB:-agrivibe}` succeeds.
+3. If `postgres` stays unhealthy or `backend` logs connection/authentication failures, verify that `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, and `DATABASE_URL` in `.env` match each other (without printing values), and allow `postgres` time to finish initialization before restarting `backend`.
+
+### Problem 3: Request Timeout After 180 Seconds
+
+1. Multi-step decision questions can invoke several specialists (FieldSat, weather, Pinecone RAG, and Advisory) and exceed typical HTTP defaults.
+2. Verify the configured 180-second timeouts in `compose.yaml` (`AGRIVIBE_TIMEOUT: "180"`) and `frontend/api/client.py` (`TIMEOUT_SECONDS = 180.0`), and ensure any optional reverse proxy or load balancer in front of `:7860` sets `proxy_read_timeout` / `proxy_send_timeout` to `>= 180s` (e.g., `200s` in Section 6).
+3. Inspect both logs to distinguish a frontend client timeout from a backend error:
+   ```bash
+   docker compose -f compose.yaml -f compose.prod.yaml logs --tail=100 frontend
+   docker compose -f compose.yaml -f compose.prod.yaml logs --tail=100 backend
+   ```
+   - If `frontend` logs a timeout (`"AgriVibe took too long to answer"`) while `backend` is still processing or later finishes, increase any proxy timeout above `180s`.
+   - If `backend` logs an unhandled exception or upstream provider error, resolve the backend/provider issue directly.
