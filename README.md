@@ -67,16 +67,40 @@ The app runs at `http://localhost:7860` (or `http://<EC2_PUBLIC_IP>:7860` on EC2
 See [docs/architecture.md](docs/architecture.md) for the full port & component breakdown.
 
 ```mermaid
-flowchart LR
-  User["Farmer Browser"] -->|"Public HTTP :7860"| FE["Gradio Frontend (timeout 180s)"]
+flowchart TB
+  F(["Farmer"]) -->|"Public HTTP :7860"| UI["Gradio Frontend (app.py, timeout 180s)"]
+
   subgraph Internal["Docker Compose Internal Network (not public)"]
-    FE -->|"Internal HTTP :8000"| BE["FastAPI Backend (LanguageLayer + Orchestrator + 4 Specialists)"]
-    BE -->|"Internal MCP :8001"| FS["FieldSat MCP (Copernicus + Open-Meteo)"]
-    BE -->|"Internal :5432"| PG["PostgreSQL 17 (Store + Checkpointer + Display Turns)"]
+    UI -->|"POST /chat, GET/DELETE /threads, POST /feedback (:8000)"| API["FastAPI Backend (main.py)"]
+
+    subgraph Chat["ChatService & Case 7 Language Layer"]
+      LL["LanguageLayer (core/language.py + core/glossary.json)"]
+    end
+
+    API --> LL
+    LL -->|"English text (or direct-mode context)"| ORC["Orchestrator Agent + Guardrails (LangGraph)"]
+    ORC <-->|"Per-turn state"| MEM[("Central State: requirements, findings, memory_update")]
+    ORC -->|"list_fields"| FS["FieldSat MCP Server (:8001)"]
+    ORC -->|"ask_weather_agent"| WX["Weather Agent"]
+    ORC -->|"ask_farm_context_agent"| FC["Farm Context Agent"]
+    ORC -->|"ask_knowledge_agent"| KN["Agri Knowledge Agent (FieldOracle)"]
+    ORC -->|"ask_advisory_agent"| ADV["Advisory Agent"]
+
+    WX -->|"MCP"| FS
+    FC -->|"MCP"| FS
+
+    API -->|"Threads & Memory APIs"| PG_STORE[("PostgreSQL 17 AsyncPostgresStore: farmers, threads, thread_display")]
+    ORC <-->|"save_farm_facts, show/forget_my_memory"| PG_STORE
+    ORC <-->|"Thread checkpoints"| PG_CKPT[("PostgreSQL 17 AsyncPostgresSaver")]
+    LL -->|"Grounded answer (Sinhala or English)"| UI
   end
-  BE --> OAI["OpenAI API"]
-  BE --> PC["Pinecone"]
-  BE --> LF["Langfuse"]
+
+  LL -->|"Translation (OpenAI)"| OAI["OpenAI API"]
+  ORC -->|"Reasoning & Moderation"| OAI
+  FS -->|"Weather"| OM["Open-Meteo API"]
+  FS -->|"Satellite NDVI"| COP["Copernicus Sentinel-2"]
+  KN -->|"search + rerank"| PC[("Pinecone Index")]
+  API -->|"Traces, scores, phone redaction"| LF["Langfuse (LANGFUSE_ENVIRONMENT=production)"]
 ```
 
 ## Documentation
